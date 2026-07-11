@@ -1,10 +1,11 @@
 services:
   - type: web
     name: jd-marksheets
-    env: node
+    runtime: node
     plan: starter
     buildCommand: npm install
     startCommand: node server.js
+    healthCheckPath: /
     disk:
       name: jd-data
       mountPath: /var/data
@@ -12,3 +13,5 @@ services:
     envVars:
       - key: DATA_DIR
         value: /var/data
+      - key: NODE_VERSION
+        value: "24.4.0"
