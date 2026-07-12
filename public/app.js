@@ -20,6 +20,7 @@ const isEcaIncharge = () => USER && USER.role === "eca_incharge";
 const isEcaInstructor = () => USER && USER.role === "eca_instructor";
 const isEcaRole = () => isEcaIncharge() || isEcaInstructor();
 const isStudent = () => USER && USER.role === "student";
+const isGuardian = () => USER && USER.role === "guardian";
 const canManageClass = () => isAdmin() || isGradeTeacher();
 const canManageEca = () => isAdmin() || isEcaIncharge();
 
@@ -96,6 +97,9 @@ function navLinks(active) {
   if (isStudent()) {
     return link("dashboard", ICONS.home, "Home") + link("myresults", ICONS.print, "My Results") + link("homework", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("timetable", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices");
   }
+  if (isGuardian()) {
+    return link("dashboard", ICONS.home, "Home") + link("gresults", ICONS.print, "Results") + link("gatt", ICONS.calendar, "Attendance") + link("ghw", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("gtt", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices");
+  }
   if (isSubjectTeacher()) {
     return link("dashboard", ICONS.home, "Dashboard") + link("marks", ICONS.marks, "My Subjects") + link("homework", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("timetable", ICONS.grid, "Timetable") + link("analytics", ICONS.chart, "Analytics");
   }
@@ -125,6 +129,9 @@ function bottomTabs(active) {
   if (isStudent()) {
     return `<nav class="bottom-tabs">${tab("dashboard", ICONS.home, "Home")}${tab("myresults", ICONS.print, "Results")}${tab("homework", ICONS.clip, "Homework")}${tab("exams", ICONS.exam, "Exams")}</nav>`;
   }
+  if (isGuardian()) {
+    return `<nav class="bottom-tabs">${tab("dashboard", ICONS.home, "Home")}${tab("gresults", ICONS.print, "Results")}${tab("gatt", ICONS.calendar, "Attend.")}${tab("ghw", ICONS.clip, "Homework")}</nav>`;
+  }
   if (isSubjectTeacher()) {
     return `<nav class="bottom-tabs">${tab("dashboard", ICONS.home, "Home")}${tab("marks", ICONS.marks, "Subjects")}${tab("analytics", ICONS.chart, "Stats")}</nav>`;
   }
@@ -140,7 +147,7 @@ function bottomTabs(active) {
 }
 
 function shell(active, content) {
-  const roleLabel = USER.role === "admin" ? "Administrator" : USER.role === "grade_teacher" ? "Grade Teacher" : USER.role === "subject_teacher" ? "Subject Teacher" : USER.role === "eca_incharge" ? "ECA Incharge" : USER.role === "eca_instructor" ? "ECA Instructor" : USER.role === "student" ? "Student" : "Teacher";
+  const roleLabel = USER.role === "admin" ? "Administrator" : USER.role === "grade_teacher" ? "Grade Teacher" : USER.role === "subject_teacher" ? "Subject Teacher" : USER.role === "eca_incharge" ? "ECA Incharge" : USER.role === "eca_instructor" ? "ECA Instructor" : USER.role === "student" ? "Student" : USER.role === "guardian" ? "Guardian" : "Teacher";
   return `
   <div class="mobile-top"><button id="menu-toggle">≡</button><span class="t">John Dewey Marksheets</span></div>
   <aside class="sidebar" id="sidebar">
@@ -260,6 +267,7 @@ function todaySection(t) {
 }
 
 async function viewDashboard() {
+  if (isGuardian()) return viewGuardianHome();
   if (isStudent()) {
     const me = CONTEXT.student || {};
     let hw = [];
@@ -663,10 +671,11 @@ async function viewMyResults() {
 }
 
 async function viewMyPrint() {
-  if (!isStudent()) { location.hash = "#/dashboard"; return; }
+  if (!isStudent() && !isGuardian()) { location.hash = "#/dashboard"; return; }
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const term = params.get("term") || SETTINGS.current_term || TERMS[0];
-  const p = await api("/my/report");
+  const child = params.get("child");
+  const p = isGuardian() ? await api("/guardian/child/" + child + "/report") : await api("/my/report");
   const s = p.student;
   const cur = await api("/curriculum/" + s.grade);
   const rep = p.reports.find(r => r.term === term);
@@ -679,7 +688,7 @@ async function viewMyPrint() {
   $("#app").innerHTML = `
     <div id="print-scale">${sheets}</div>
     <div class="printbar">
-      <button class="btn ghost" onclick="location.hash='#/myresults'">Back</button>
+      <button class="btn ghost" onclick="location.hash=isGuardian()?'#/gresults':'#/myresults'">Back</button>
       <button class="btn gold" onclick="window.print()">Print / Save PDF</button>
     </div>`;
   fitPrintScale();
@@ -744,6 +753,8 @@ async function viewStudentProfile() {
       </div>`;
   }).join("");
 
+  let guardians = [];
+  if (canManageClass()) { try { guardians = await api("/students/" + s.id + "/guardians"); } catch {} }
   const infoRows = [
     ["Full name", s.name],
     ["Class", `Grade ${s.grade}${s.section ? " – " + s.section : ""}`],
@@ -784,8 +795,40 @@ async function viewStudentProfile() {
         <div class="shrink"><button class="btn gold" type="submit" style="margin-bottom:13px">${p.login ? "Update login" : "Create login"}</button></div>
         ${p.login ? `<div class="shrink"><button class="btn danger" type="button" id="del-login" style="margin-bottom:13px">Remove login</button></div>` : ""}
       </div></form>
+    </div>` : ""}
+    ${canManageClass() ? `<div class="card">
+      <h2>Guardian logins</h2>
+      <p class="muted" style="font-size:13px">Guardians see this student's results, attendance, homework, timetable and notices — read only. One guardian account can be linked to several children: to link an existing guardian, just enter their email and leave the password empty.</p>
+      <div id="guardian-msg"></div>
+      ${guardians.length ? guardians.map(g => `
+        <div class="today-line" data-gid="${g.id}">
+          <span><b>${esc(g.name)}</b> — ${esc(g.email)}${g.children > 1 ? ` <span class="muted">(${g.children} children linked)</span>` : ""}</span>
+          <button class="btn danger sm g-unlink">Unlink</button>
+        </div>`).join("") : ""}
+      <form id="add-guardian" style="margin-top:10px"><div class="row">
+        <label class="field shrink" style="width:180px"><span>Guardian name</span><input name="gname" placeholder="e.g. Ram Sharma"></label>
+        <label class="field"><span>Email</span><input name="gemail" type="email" required></label>
+        <label class="field shrink" style="width:180px"><span>Password</span><input name="gpassword" placeholder="Empty = link existing"></label>
+        <div class="shrink"><button class="btn gold" type="submit" style="margin-bottom:13px">Add / link guardian</button></div>
+      </div></form>
     </div>` : ""}`);
   mountShell();
+  if ($("#add-guardian")) {
+    $("#add-guardian").onsubmit = async e => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try {
+        await api(`/students/${s.id}/guardian`, { method: "PUT", body: { name: f.get("gname"), email: f.get("gemail"), password: f.get("gpassword") } });
+        $("#guardian-msg").innerHTML = `<div class="msg ok">Guardian saved.</div>`;
+        setTimeout(render, 700);
+      } catch (err) { $("#guardian-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+    };
+    $$(".g-unlink").forEach(b => b.onclick = async () => {
+      if (!confirm("Unlink this guardian from " + s.name + "?")) return;
+      await api(`/students/${s.id}/guardian/${b.closest("[data-gid]").dataset.gid}`, { method: "DELETE" });
+      render();
+    });
+  }
   if ($("#prof-edit")) $("#prof-edit").onclick = () => openStudentModal(s);
   if ($("#set-login")) {
     $("#set-login").onsubmit = async e => {
@@ -2801,6 +2844,164 @@ async function viewSettings() {
   };
 }
 
+
+async function gChildren() {
+  return await api("/guardian/children");
+}
+function gPickChild(children) {
+  const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  const id = Number(params.get("child"));
+  return children.find(c => c.id === id) || children[0];
+}
+function gSwitcher(children, sel, route) {
+  if (children.length <= 1) return `<p class="muted" style="margin:0">${esc(sel.name)} — Grade ${sel.grade}${sel.section ? " " + esc(sel.section) : ""}</p>`;
+  return `<label class="field" style="max-width:320px"><span>Child</span>
+    <select onchange="location.hash='#/${route}?child='+this.value">
+      ${children.map(c => `<option value="${c.id}" ${c.id === sel.id ? "selected" : ""}>${esc(c.name)} — Grade ${c.grade}${c.section ? " " + esc(c.section) : ""}</option>`).join("")}
+    </select></label>`;
+}
+
+async function viewGuardianHome() {
+  const children = await gChildren();
+  let notices = [];
+  try { notices = (await api("/notices")).slice(0, 4); } catch {}
+  const cards = children.map(c => {
+    const att = c.attendanceToday;
+    const badge = att === "present" ? `<span class="badge done">Present today</span>`
+      : att === "late" ? `<span class="badge done">Late today</span>`
+      : att === "absent" ? `<span class="badge" style="background:#f3d9d5;color:#a03427">Absent today</span>`
+      : `<span class="badge empty">Attendance not marked yet</span>`;
+    return `<div class="card gchild">
+      <div class="gchild-top"><h2 style="margin:0">${esc(c.name)}</h2>${badge}</div>
+      <p class="muted" style="margin:4px 0 10px">Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""}${c.roll ? " · Roll " + c.roll : ""}${c.teacher ? " · Class teacher: " + esc(c.teacher) : ""}</p>
+      <div class="gchild-links">
+        <a class="btn ghost sm" href="#/gresults?child=${c.id}">Results</a>
+        <a class="btn ghost sm" href="#/gatt?child=${c.id}">Attendance</a>
+        <a class="btn ghost sm" href="#/ghw?child=${c.id}">Homework</a>
+        <a class="btn ghost sm" href="#/gtt?child=${c.id}">Timetable</a>
+      </div>
+    </div>`;
+  }).join("");
+  $("#app").innerHTML = shell("dashboard", `
+    <div class="page-head"><h1>Namaste, ${esc(USER.name)}</h1></div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    ${children.length ? cards : `<div class="card"><p class="muted">No children are linked to this account yet. Please contact the school.</p></div>`}
+    ${notices.length ? `<div class="card"><h2>Latest notices</h2>${notices.map(n => `<div class="today-line">${n.pinned ? "📌 " : ""}${esc(n.title)}</div>`).join("")}<a class="btn ghost sm" href="#/notices" style="margin-top:8px">All notices</a></div>` : ""}`);
+  mountShell();
+}
+
+async function viewGResults() {
+  const children = await gChildren();
+  if (!children.length) return viewGuardianHome();
+  const sel = gPickChild(children);
+  const p = await api("/guardian/child/" + sel.id + "/report");
+  const cur = await api("/curriculum/" + sel.grade).catch(() => null);
+  const byTerm = {};
+  for (const r of p.reports) byTerm[r.term] = r;
+  const cards = TERMS.map(term => {
+    const rep = byTerm[term];
+    if (!rep) return `<div class="term-card empty"><div class="tc-head"><span>${esc(term)}</span><span class="badge empty">Not published</span></div></div>`;
+    const data = rep.data || {};
+    let summary = "";
+    if (cur && cur.type === "gpa") {
+      const { gpa } = computeGPA(cur, data.marks || {});
+      summary = `<div class="tc-gpa">GPA <b>${gpa || "—"}</b></div>`;
+    }
+    let att = "";
+    if (data.attendance && data.attendance.total) {
+      const pr = Number(data.attendance.present), t = Number(data.attendance.total);
+      if (t > 0) att = `<div class="tc-att">Attendance <b>${Math.round(pr / t * 100)}%</b> <span>(${pr}/${t})</span></div>`;
+    }
+    return `<div class="term-card">
+      <div class="tc-head"><span>${esc(term)}</span><span class="badge done">Published</span></div>
+      ${summary}${att}
+      <div class="tc-actions"><a class="btn gold sm" href="#/myprint?term=${encodeURIComponent(term)}&child=${sel.id}">View / Print</a></div>
+    </div>`;
+  }).join("");
+  $("#app").innerHTML = shell("gresults", `
+    <div class="page-head"><h1>Results</h1></div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    <div class="card">${gSwitcher(children, sel, "gresults")}
+      <div class="term-grid" style="margin-top:12px">${cards}</div>
+    </div>`);
+  mountShell();
+}
+
+async function viewGAttendance() {
+  const children = await gChildren();
+  if (!children.length) return viewGuardianHome();
+  const sel = gPickChild(children);
+  const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  const month = params.get("month") || new Date().toISOString().slice(0, 7);
+  const from = month + "-01", to = month + "-31";
+  const a = await api(`/guardian/child/${sel.id}/attendance?from=${from}&to=${to}`);
+  const statusBadge = st => st === "present" ? `<span class="badge done">Present</span>` : st === "late" ? `<span class="badge done">Late</span>` : `<span class="badge" style="background:#f3d9d5;color:#a03427">Absent</span>`;
+  $("#app").innerHTML = shell("gatt", `
+    <div class="page-head"><h1>Attendance</h1></div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    <div class="card"><div class="row">
+      <div style="flex:1">${gSwitcher(children, sel, "gatt")}</div>
+      <label class="field shrink" style="width:180px"><span>Month</span>
+        <input type="month" value="${esc(month)}" onchange="location.hash='#/gatt?child=${sel.id}&month='+this.value"></label>
+    </div>
+    <div class="gatt-summary">
+      <span class="tp"><b>${a.summary.present}</b> present</span>
+      <span class="tp"><b>${a.summary.absent}</b> absent</span>
+      <span class="tp"><b>${a.summary.late}</b> late</span>
+    </div></div>
+    <div class="card">
+      ${a.rows.length ? a.rows.map(r => `<div class="today-line"><span>${esc(r.date)}</span>${statusBadge(r.status)}</div>`).join("") : `<p class="muted">No attendance records for this month.</p>`}
+    </div>`);
+  mountShell();
+}
+
+async function viewGHomework() {
+  const children = await gChildren();
+  if (!children.length) return viewGuardianHome();
+  const sel = gPickChild(children);
+  const hw = await api("/guardian/child/" + sel.id + "/homework");
+  const today = new Date().toISOString().slice(0, 10);
+  const cards = hw.map(h => `
+    <div class="hw-card ${h.due_date && h.due_date < today ? "overdue" : ""}">
+      <div class="hw-top"><div>${h.subject ? esc(h.subject) : "General"}</div>${h.due_date ? `<span class="hw-due">Due ${esc(h.due_date)}</span>` : ""}</div>
+      <div class="hw-title">${esc(h.title)}</div>
+      ${h.details ? `<div class="hw-details">${esc(h.details)}</div>` : ""}
+      <div class="hw-foot">${h.author ? "By " + esc(h.author) : ""}</div>
+    </div>`).join("");
+  $("#app").innerHTML = shell("ghw", `
+    <div class="page-head"><h1>Homework</h1></div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    <div class="card">${gSwitcher(children, sel, "ghw")}</div>
+    <div class="card">${hw.length ? `<div class="hw-grid">${cards}</div>` : `<p class="muted">No homework posted for this class.</p>`}</div>`);
+  mountShell();
+}
+
+async function viewGTimetable() {
+  const children = await gChildren();
+  if (!children.length) return viewGuardianHome();
+  const sel = gPickChild(children);
+  const tt = await api("/guardian/child/" + sel.id + "/timetable");
+  const periods = [1, 2, 3, 4, 5, 6, 7];
+  const cellMap = {};
+  for (const r of tt.rows) cellMap[r.day + "-" + r.period] = r;
+  const sepRow = label => `<tr class="tt-seprow"><td colspan="${WEEKDAYS.length + 1}">${label}</td></tr>`;
+  const bodyRows = periods.map(p => `
+    <tr><td class="tt-period">Period ${p}</td>
+    ${WEEKDAYS.map((d, di) => {
+      const c = cellMap[di + "-" + p] || {};
+      return `<td class="tt-cell">${c.subject ? `<div class="tt-sub">${esc(c.subject)}</div>` : ""}${c.teacher ? `<div class="tt-tea">${esc(c.teacher)}</div>` : ""}</td>`;
+    }).join("")}</tr>${p === 2 ? sepRow("FRUITS BREAK") : ""}${p === 4 ? sepRow("LUNCH") : ""}`).join("");
+  $("#app").innerHTML = shell("gtt", `
+    <div class="page-head"><h1>Timetable</h1></div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    <div class="card">${gSwitcher(children, sel, "gtt")}</div>
+    <div class="card">
+      ${tt.rows.length ? `<div class="tt-scroll"><table class="timetable-grid"><thead><tr><th></th>${WEEKDAYS.map(d => `<th>${d}</th>`).join("")}</tr></thead><tbody>${bodyRows}</tbody></table></div>`
+        : `<p class="muted">The timetable has not been set up yet.</p>`}
+    </div>`);
+  mountShell();
+}
+
 const ROUTES = {
   login: viewLogin,
   dashboard: viewDashboard,
@@ -2809,6 +3010,10 @@ const ROUTES = {
   student: viewStudentProfile,
   myresults: viewMyResults,
   myprint: viewMyPrint,
+  gresults: viewGResults,
+  gatt: viewGAttendance,
+  ghw: viewGHomework,
+  gtt: viewGTimetable,
   marks: viewMarks,
   attendance: viewAttendance,
   homework: viewHomework,
@@ -2847,6 +3052,9 @@ async function render() {
   const adminRoutes = ["curriculum", "settings"];
   const staffRoutes = ["students", "reports"];
   if (isSubjectTeacher() && (adminRoutes.includes(route) || staffRoutes.includes(route) || route === "classes" || route === "teachers" || route === "add-student" || route === "attendance" || route === "notices")) {
+    location.hash = "#/dashboard"; return;
+  }
+  if (isGuardian() && !["dashboard", "gresults", "gatt", "ghw", "gtt", "myprint", "exams", "exam", "notices"].includes(route)) {
     location.hash = "#/dashboard"; return;
   }
   if (isStudent() && !["dashboard", "myresults", "myprint", "homework", "exams", "exam", "notices", "timetable"].includes(route)) {

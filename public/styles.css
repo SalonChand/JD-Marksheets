@@ -871,3 +871,9 @@ body.print-mode .main { padding: 0 !important; }
 .today-periods { display: flex; flex-wrap: wrap; gap: 6px; }
 .today-periods .tp { background: var(--cream); border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px; font-size: 12.5px; }
 .today-periods .tp i { color: var(--muted); font-style: normal; font-size: 11.5px; }
+
+/* Guardian portal */
+.gchild-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.gchild-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.gatt-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.gatt-summary .tp { background: var(--cream); border: 1px solid var(--line); border-radius: 7px; padding: 5px 12px; font-size: 13px; }

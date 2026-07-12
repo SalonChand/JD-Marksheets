@@ -134,6 +134,11 @@ CREATE TABLE IF NOT EXISTS notices (
   created_by INTEGER,
   created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS guardian_students (
+  guardian_id INTEGER NOT NULL,
+  student_id INTEGER NOT NULL,
+  UNIQUE(guardian_id, student_id)
+);
 CREATE TABLE IF NOT EXISTS timetable (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   grade INTEGER NOT NULL,
@@ -285,6 +290,12 @@ function auth(req, res, next) {
     const allowed = ["/api/me", "/api/settings", "/api/grade-scale", "/api/my/report", "/api/my/homework", "/api/my/timetable", "/api/notices", "/api/today", "/api/exams"];
     const path = req.path;
     const ok = allowed.includes(path) || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/");
+    if (!ok) return res.status(403).json({ error: "Not allowed" });
+  }
+  if (user.role === "guardian") {
+    const allowed = ["/api/me", "/api/settings", "/api/grade-scale", "/api/notices", "/api/exams"];
+    const path = req.path;
+    const ok = allowed.includes(path) || path.startsWith("/api/guardian/") || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/");
     if (!ok) return res.status(403).json({ error: "Not allowed" });
   }
   next();
@@ -475,6 +486,103 @@ app.delete("/api/students/:id/login", auth, gradeTeacherOrAdmin, (req, res) => {
   }
   db.prepare("DELETE FROM users WHERE role='student' AND student_id=?").run(s.id);
   res.json({ ok: true });
+});
+
+app.get("/api/students/:id/guardians", auth, gradeTeacherOrAdmin, (req, res) => {
+  const rows = db.prepare(`SELECT u.id, u.name, u.email,
+      (SELECT COUNT(*) FROM guardian_students g2 WHERE g2.guardian_id=u.id) AS children
+    FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id=? ORDER BY u.name`).all(Number(req.params.id));
+  res.json(rows);
+});
+app.put("/api/students/:id/guardian", auth, gradeTeacherOrAdmin, (req, res) => {
+  const s = db.prepare("SELECT * FROM students WHERE id=?").get(Number(req.params.id));
+  if (!s) return res.status(404).json({ error: "Student not found" });
+  if (req.user.role === "grade_teacher" && !isGradeTeacherOf(req.user.id, s.grade, s.section)) {
+    return res.status(403).json({ error: "Not your class" });
+  }
+  const { email, password, name } = req.body || {};
+  if (!email) return res.status(400).json({ error: "Guardian email required" });
+  const em = email.trim().toLowerCase();
+  let g = db.prepare("SELECT * FROM users WHERE email=?").get(em);
+  if (g && g.role !== "guardian") return res.status(400).json({ error: "That email belongs to a non-guardian account" });
+  if (!g) {
+    if (!password) return res.status(400).json({ error: "Password required for a new guardian" });
+    const r = db.prepare("INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,'guardian')").run(
+      (name || "Guardian of " + s.name).trim(), em, makePassword(password));
+    g = { id: Number(r.lastInsertRowid) };
+  } else if (password) {
+    db.prepare("UPDATE users SET password_hash=? WHERE id=?").run(makePassword(password), g.id);
+  }
+  db.prepare("INSERT OR IGNORE INTO guardian_students(guardian_id,student_id) VALUES(?,?)").run(g.id, s.id);
+  res.json({ ok: true, guardianId: g.id });
+});
+app.delete("/api/students/:id/guardian/:gid", auth, gradeTeacherOrAdmin, (req, res) => {
+  const s = db.prepare("SELECT * FROM students WHERE id=?").get(Number(req.params.id));
+  if (!s) return res.json({ ok: true });
+  if (req.user.role === "grade_teacher" && !isGradeTeacherOf(req.user.id, s.grade, s.section)) {
+    return res.status(403).json({ error: "Not your class" });
+  }
+  const gid = Number(req.params.gid);
+  db.prepare("DELETE FROM guardian_students WHERE guardian_id=? AND student_id=?").run(gid, s.id);
+  const left = db.prepare("SELECT COUNT(*) n FROM guardian_students WHERE guardian_id=?").get(gid).n;
+  if (!left) db.prepare("DELETE FROM users WHERE id=? AND role='guardian'").run(gid);
+  res.json({ ok: true });
+});
+
+function guardianOnly(req, res, next) {
+  if (req.user.role !== "guardian") return res.status(403).json({ error: "Guardians only" });
+  next();
+}
+function guardianChildIds(gid) {
+  return db.prepare("SELECT student_id FROM guardian_students WHERE guardian_id=?").all(gid).map(r => r.student_id);
+}
+function guardianChild(req, res) {
+  const sid = Number(req.params.sid);
+  if (!guardianChildIds(req.user.id).includes(sid)) { res.status(403).json({ error: "Not your child" }); return null; }
+  const s = db.prepare("SELECT * FROM students WHERE id=?").get(sid);
+  if (!s) { res.status(404).json({ error: "Not found" }); return null; }
+  return s;
+}
+
+app.get("/api/guardian/children", auth, guardianOnly, (req, res) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const ids = guardianChildIds(req.user.id);
+  const out = ids.map(id => {
+    const s = db.prepare("SELECT id,name,grade,section,roll FROM students WHERE id=?").get(id);
+    if (!s) return null;
+    const cls = db.prepare("SELECT u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?").get(s.grade, s.section || "");
+    const att = db.prepare("SELECT status FROM attendance WHERE student_id=? AND date=?").get(id, today);
+    const terms = db.prepare("SELECT COUNT(*) n FROM reports WHERE student_id=?").get(id).n;
+    return { ...s, teacher: cls ? cls.teacher : null, attendanceToday: att ? att.status : null, reportCount: terms };
+  }).filter(Boolean);
+  res.json(out);
+});
+app.get("/api/guardian/child/:sid/report", auth, guardianOnly, (req, res) => {
+  const s = guardianChild(req, res); if (!s) return;
+  const reports = db.prepare("SELECT term,data,updated_at FROM reports WHERE student_id=?").all(s.id)
+    .map(r => ({ term: r.term, data: JSON.parse(r.data), updated_at: r.updated_at }));
+  const cls = db.prepare("SELECT c.grade,c.section,u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?").get(s.grade, s.section);
+  res.json({ student: s, reports, classInfo: cls || null });
+});
+app.get("/api/guardian/child/:sid/homework", auth, guardianOnly, (req, res) => {
+  const s = guardianChild(req, res); if (!s) return;
+  const rows = db.prepare(`SELECT h.*, u.name AS author FROM homework h LEFT JOIN users u ON u.id=h.created_by
+    WHERE h.grade=? AND (h.section='' OR h.section=?) ORDER BY (h.due_date='') ASC, h.due_date ASC, h.created_at DESC`).all(s.grade, s.section || "");
+  res.json(rows);
+});
+app.get("/api/guardian/child/:sid/timetable", auth, guardianOnly, (req, res) => {
+  const s = guardianChild(req, res); if (!s) return;
+  const rows = db.prepare("SELECT * FROM timetable WHERE grade=? AND section=? ORDER BY day, period").all(s.grade, s.section || "");
+  res.json({ rows, grade: s.grade, section: s.section });
+});
+app.get("/api/guardian/child/:sid/attendance", auth, guardianOnly, (req, res) => {
+  const s = guardianChild(req, res); if (!s) return;
+  const from = String(req.query.from || "0000-01-01");
+  const to = String(req.query.to || "9999-12-31");
+  const rows = db.prepare("SELECT date,status FROM attendance WHERE student_id=? AND date>=? AND date<=? ORDER BY date DESC").all(s.id, from, to);
+  const sum = { present: 0, absent: 0, late: 0 };
+  for (const r of rows) if (sum[r.status] !== undefined) sum[r.status]++;
+  res.json({ rows, summary: sum });
 });
 
 function studentOnly(req, res, next) {
@@ -1050,6 +1158,16 @@ app.put("/api/eca/activities/:id/attendance/:date", auth, (req, res) => {
 });
 
 app.get("/api/exams", auth, (req, res) => {
+  if (req.user.role === "guardian") {
+    const grades = [...new Set(guardianChildIds(req.user.id).map(id => {
+      const st = db.prepare("SELECT grade FROM students WHERE id=?").get(id); return st ? st.grade : -1;
+    }))];
+    if (!grades.length) return res.json([]);
+    const ph = grades.map(() => "?").join(",");
+    const rows = db.prepare(`SELECT e.*, (SELECT COUNT(*) FROM exam_rows r WHERE r.exam_id=e.id AND r.grade IN (${ph})) AS papers
+      FROM exams e WHERE EXISTS (SELECT 1 FROM exam_rows r WHERE r.exam_id=e.id AND r.grade IN (${ph})) ORDER BY e.created_at DESC`).all(...grades, ...grades);
+    return res.json(rows);
+  }
   if (req.user.role === "student") {
     const s = db.prepare("SELECT grade FROM students WHERE id=?").get(req.user.student_id);
     const g = s ? s.grade : -1;
@@ -1078,7 +1196,13 @@ app.get("/api/exams/:id", auth, (req, res) => {
   const exam = db.prepare("SELECT * FROM exams WHERE id=?").get(id);
   if (!exam) return res.status(404).json({ error: "Not found" });
   let rows;
-  if (req.user.role === "student") {
+  if (req.user.role === "guardian") {
+    const grades = [...new Set(guardianChildIds(req.user.id).map(cid => {
+      const st = db.prepare("SELECT grade FROM students WHERE id=?").get(cid); return st ? st.grade : -1;
+    }))];
+    const ph = grades.map(() => "?").join(",") || "-1";
+    rows = db.prepare(`SELECT * FROM exam_rows WHERE exam_id=? AND grade IN (${ph}) ORDER BY grade, date, start_time, sort`).all(id, ...grades);
+  } else if (req.user.role === "student") {
     const s = db.prepare("SELECT grade FROM students WHERE id=?").get(req.user.student_id);
     const g = s ? s.grade : -1;
     rows = db.prepare("SELECT * FROM exam_rows WHERE exam_id=? AND grade=? ORDER BY date, start_time, sort").all(id, g);
@@ -1135,6 +1259,15 @@ app.delete("/api/homework/:id", auth, (req, res) => {
 });
 
 app.get("/api/notices", auth, (req, res) => {
+  if (req.user.role === "guardian") {
+    const grades = [...new Set(guardianChildIds(req.user.id).map(cid => {
+      const st = db.prepare("SELECT grade FROM students WHERE id=?").get(cid); return st ? st.grade : -1;
+    }))];
+    const ph = grades.map(() => "?").join(",") || "-1";
+    const rows = db.prepare(`SELECT n.*, u.name AS author FROM notices n LEFT JOIN users u ON u.id=n.created_by
+      WHERE n.grade IS NULL OR n.grade IN (${ph}) ORDER BY n.pinned DESC, n.created_at DESC`).all(...grades);
+    return res.json(rows);
+  }
   let grade = null;
   if (req.user.role === "student") {
     const s = db.prepare("SELECT grade FROM students WHERE id=?").get(req.user.student_id);
