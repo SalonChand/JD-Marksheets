@@ -13,6 +13,77 @@ let SETTINGS = {};
 let SCALE = [];
 let CONTEXT = { role: "admin" };
 
+function showVitals() {
+  let old = document.getElementById("vitals-pane");
+  if (old) { old.remove(); return; }
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:fixed;visibility:hidden;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);";
+  document.body.appendChild(probe);
+  const cs = getComputedStyle(probe);
+  const saTop = cs.paddingTop, saBottom = cs.paddingBottom;
+  probe.remove();
+  const vv = window.visualViewport;
+  const lines = [
+    ["innerHeight", window.innerHeight],
+    ["outerHeight", window.outerHeight],
+    ["screen.height", screen.height],
+    ["screen.availHeight", screen.availHeight],
+    ["visualViewport.h", vv ? Math.round(vv.height) : "n/a"],
+    ["vv.offsetTop", vv ? Math.round(vv.offsetTop) : "n/a"],
+    ["safe-area top", saTop],
+    ["safe-area bottom", saBottom],
+    ["standalone", String(navigator.standalone)],
+    ["dpr", window.devicePixelRatio],
+    ["app version", "v59"]
+  ];
+  const pane = document.createElement("div");
+  pane.id = "vitals-pane";
+  pane.style.cssText = "position:fixed;top:70px;left:12px;right:12px;z-index:9999;background:#3d1e0c;color:#f3e6c8;border:1px solid #b7891f;border-radius:14px;padding:14px 16px;font:13px/1.7 monospace;box-shadow:0 8px 30px rgba(0,0,0,.4)";
+  pane.innerHTML = lines.map(([k, v]) => `<div>${k}: <b style="color:#e7c568">${v}</b></div>`).join("") +
+    `<button style="margin-top:10px;background:#b7891f;color:#3d1e0c;border:0;border-radius:8px;padding:7px 14px;font-weight:700" onclick="this.parentNode.remove()">Close</button>`;
+  document.body.appendChild(pane);
+}
+
+function fitShell() {
+  try {
+    document.documentElement.style.setProperty("--shellh", window.innerHeight + "px");
+  } catch {}
+}
+window.addEventListener("resize", fitShell);
+window.addEventListener("orientationchange", () => setTimeout(fitShell, 300));
+if (window.visualViewport) window.visualViewport.addEventListener("resize", fitShell);
+fitShell();
+function gtClasses() {
+  return isGradeTeacher() && CONTEXT.classes && CONTEXT.classes.length ? CONTEXT.classes : null;
+}
+function gtClassField(id, grade, section, width) {
+  const cls = gtClasses();
+  if (!cls) return null;
+  if (cls.length === 1) {
+    const c = cls[0];
+    return `<label class="field shrink" style="width:${width || 190}px"><span>Class</span><input value="Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""}" disabled></label><input type="hidden" id="${id}-g" value="${c.grade}"><input type="hidden" id="${id}-s" value="${esc(c.section || "")}">`;
+  }
+  return `<label class="field shrink" style="width:${width || 200}px"><span>Class</span>
+    <select id="${id}">${cls.map(c => `<option value="${c.grade}|${c.section || ""}" ${String(c.grade) === String(grade) && (c.section || "") === (section || "") ? "selected" : ""}>Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""}</option>`).join("")}</select></label>`;
+}
+function gtClassValue(id) {
+  const sel = $("#" + id);
+  if (sel) { const [g, sec] = sel.value.split("|"); return { grade: g, section: sec }; }
+  if ($("#" + id + "-g")) return { grade: $("#" + id + "-g").value, section: $("#" + id + "-s").value };
+  return null;
+}
+function gtDefault(paramsObj) {
+  const cls = gtClasses();
+  if (cls && !paramsObj.get("grade")) return { grade: String(cls[0].grade), section: cls[0].section || "" };
+  return null;
+}
+function gradeChoices() {
+  if (isGradeTeacher() && CONTEXT.classes && CONTEXT.classes.length) {
+    return [...new Set(CONTEXT.classes.map(c => c.grade))].sort((a, b) => a - b);
+  }
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+}
+
 const isAdmin = () => USER && USER.role === "admin";
 const isGradeTeacher = () => USER && USER.role === "grade_teacher";
 const isSubjectTeacher = () => USER && USER.role === "subject_teacher";
@@ -92,6 +163,9 @@ const ICONS = {
   star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.9 6.3 6.9.7-5.1 4.6 1.4 6.8L12 17.8 5.9 20.4l1.4-6.8L2.2 9l6.9-.7z"/></svg>'
 };
 
+function inboxNavLink(active) {
+  return `<a href="#/inbox" class="${active === "inbox" ? "active" : ""}">${ICONS.bell}<span>Inbox</span><span class="nav-badge" data-bell hidden></span></a>`;
+}
 function navLinks(active) {
   const link = (route, icon, label) => `<a href="#/${route}" class="${active === route ? "active" : ""}">${icon} ${label}</a>`;
   if (isStudent()) {
@@ -101,7 +175,7 @@ function navLinks(active) {
     return link("dashboard", ICONS.home, "Home") + link("gresults", ICONS.print, "Results") + link("gatt", ICONS.calendar, "Attendance") + link("ghw", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("gtt", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices");
   }
   if (isSubjectTeacher()) {
-    return link("dashboard", ICONS.home, "Dashboard") + link("marks", ICONS.marks, "My Subjects") + link("homework", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("timetable", ICONS.grid, "Timetable") + link("analytics", ICONS.chart, "Analytics");
+    return link("dashboard", ICONS.home, "Dashboard") + link("marks", ICONS.marks, "My Subjects") + link("homework", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("timetable", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices") + link("analytics", ICONS.chart, "Analytics");
   }
   if (isEcaRole()) {
     return link("dashboard", ICONS.home, "Dashboard") + link("eca", ICONS.star, "ECA Activities");
@@ -125,38 +199,42 @@ function navLinks(active) {
 }
 
 function bottomTabs(active) {
-  const tab = (route, icon, label) => `<a href="#/${route}" class="${active === route ? "active" : ""}">${icon}<span>${label}</span></a>`;
+  const item = (route, icon, label) => `
+    <a href="#/${route}" class="tb-item ${active === route ? "on" : ""}" aria-label="${label}" ${active === route ? 'aria-current="page"' : ""}>
+      <span class="tb-ico">${icon}</span>
+      <span class="tb-lbl">${label}</span>
+    </a>`;
+  let items;
   if (isStudent()) {
-    return `<nav class="bottom-tabs">${tab("dashboard", ICONS.home, "Home")}${tab("myresults", ICONS.print, "Results")}${tab("homework", ICONS.clip, "Homework")}${tab("exams", ICONS.exam, "Exams")}</nav>`;
+    items = item("dashboard", ICONS.home, "Home") + item("myresults", ICONS.print, "Results") + item("homework", ICONS.clip, "Homework") + item("exams", ICONS.exam, "Exams");
+  } else if (isGuardian()) {
+    items = item("dashboard", ICONS.home, "Home") + item("gresults", ICONS.print, "Results") + item("gatt", ICONS.calendar, "Attend.") + item("ghw", ICONS.clip, "Homework");
+  } else if (isSubjectTeacher()) {
+    items = item("dashboard", ICONS.home, "Home") + item("marks", ICONS.marks, "Subjects") + item("analytics", ICONS.chart, "Stats");
+  } else if (isEcaRole()) {
+    items = item("dashboard", ICONS.home, "Home") + item("eca", ICONS.star, "ECA");
+  } else {
+    items = item("dashboard", ICONS.home, "Home") +
+      item("students", ICONS.students, "Students") +
+      item("marks", ICONS.marks, "Marks") +
+      item("eca", ICONS.star, "ECA") +
+      item("classes", ICONS.grid, "Classes");
   }
-  if (isGuardian()) {
-    return `<nav class="bottom-tabs">${tab("dashboard", ICONS.home, "Home")}${tab("gresults", ICONS.print, "Results")}${tab("gatt", ICONS.calendar, "Attend.")}${tab("ghw", ICONS.clip, "Homework")}</nav>`;
-  }
-  if (isSubjectTeacher()) {
-    return `<nav class="bottom-tabs">${tab("dashboard", ICONS.home, "Home")}${tab("marks", ICONS.marks, "Subjects")}${tab("analytics", ICONS.chart, "Stats")}</nav>`;
-  }
-  if (isEcaRole()) {
-    return `<nav class="bottom-tabs">${tab("dashboard", ICONS.home, "Home")}${tab("eca", ICONS.star, "ECA")}</nav>`;
-  }
-  let tabs = tab("dashboard", ICONS.home, "Home") +
-    tab("students", ICONS.students, "Students") +
-    tab("marks", ICONS.marks, "Marks") +
-    tab("eca", ICONS.star, "ECA") +
-    tab("classes", ICONS.people, "Classes");
-  return `<nav class="bottom-tabs">${tabs}</nav>`;
+  return `<nav class="tabbar" role="navigation" aria-label="Primary">${items}</nav>`;
 }
 
 function shell(active, content) {
   const roleLabel = USER.role === "admin" ? "Administrator" : USER.role === "grade_teacher" ? "Grade Teacher" : USER.role === "subject_teacher" ? "Subject Teacher" : USER.role === "eca_incharge" ? "ECA Incharge" : USER.role === "eca_instructor" ? "ECA Instructor" : USER.role === "student" ? "Student" : USER.role === "guardian" ? "Guardian" : "Teacher";
   return `
-  <div class="mobile-top"><button id="menu-toggle">≡</button><span class="t">John Dewey Marksheets</span></div>
+  <div class="mobile-top"><button id="menu-toggle">≡</button><span class="t">John Dewey Marksheets</span>
+    <a href="#/inbox" id="bell-btn" aria-label="Notifications">${ICONS.bell}<span id="bell-badge" class="bell-badge" hidden></span></a></div>
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <img src="/logo.png" alt="">
       <div class="name">John Dewey<br>H.S. School</div>
       <div class="sub">Marksheets</div>
     </div>
-    <nav>${navLinks(active)}</nav>
+    <nav>${navLinks(active)}${inboxNavLink(active)}</nav>
     <div class="foot">
       <div class="who">${esc(USER.name)}</div>
       <div>${esc(roleLabel)}</div>
@@ -168,6 +246,17 @@ function shell(active, content) {
 }
 
 function mountShell() {
+  const title = document.querySelector(".mobile-top .mt-title") || document.querySelector(".mobile-top span") || document.querySelector(".mobile-top");
+  if (title && !title.dataset.vt) {
+    title.dataset.vt = "1";
+    let taps = 0, timer = null;
+    title.addEventListener("click", () => {
+      taps++;
+      clearTimeout(timer);
+      timer = setTimeout(() => { taps = 0; }, 1200);
+      if (taps >= 3) { taps = 0; showVitals(); }
+    });
+  }
   const t = $("#menu-toggle"), sb = $("#sidebar");
   if (t) t.onclick = () => {
     sb.classList.toggle("open");
@@ -176,11 +265,23 @@ function mountShell() {
       ov = document.createElement("div");
       ov.className = "overlay";
       ov.onclick = () => { sb.classList.remove("open"); ov.remove(); };
-      document.body.appendChild(ov);
+      $("#app").insertBefore(ov, sb);
     } else if (ov) ov.remove();
   };
   const lb = $("#logout-btn");
   if (lb) lb.onclick = logout;
+  refreshBell();
+}
+
+async function refreshBell() {
+  if (!TOKEN) return;
+  try {
+    const r = await api("/notifications/unread-count");
+    const n = r.unread || 0;
+    const b1 = document.getElementById("bell-badge");
+    if (b1) { b1.textContent = n > 99 ? "99+" : n; b1.hidden = !n; }
+    document.querySelectorAll("[data-bell]").forEach(el => { el.textContent = n > 99 ? "99+" : n; el.hidden = !n; });
+  } catch {}
 }
 
 function gradeSelect(name, value, opts = GRADES) {
@@ -413,11 +514,11 @@ async function viewStudents() {
   const admin = USER.role === "admin";
   const rows = students.map(s => `
     <tr data-id="${s.id}">
-      <td><input type="checkbox" class="pick" ${isAdmin() ? "" : "disabled"}></td>
+      ${statusView === "current" ? `<td><input type="checkbox" class="pick"></td>` : ""}
       <td>${s.roll ?? ""}</td><td><a href="#/student?id=${s.id}" class="stlink">${esc(s.name)}</a></td>
       <td>Grade ${s.grade}${s.section ? " – " + esc(s.section) : ""}</td>
-      <td>${statusView === "passed" ? esc(s.batch || "") : esc(s.guardian || "")}</td>
-      <td>${esc(s.contact || "")}</td>
+      <td>${statusView === "passed" ? esc(s.batch || "") : (s.linkedGuardians ? `${esc(s.linkedGuardians)} <span class="glink-badge">app</span>` : esc(s.guardian || ""))}</td>
+      <td>${esc(s.contact || "") || esc(s.linkedGuardianEmails || "")}</td>
       <td class="r">
         <a class="btn ghost sm" href="#/student?id=${s.id}">Profile</a>
         <button class="btn ghost sm edit-st">Edit</button>
@@ -436,27 +537,39 @@ async function viewStudents() {
       <div class="row" style="margin-bottom:12px">
         ${statusView === "passed" ? `<label class="field shrink" style="width:170px"><span>Passed-out year</span>
           <select id="filter-batch"><option value="">All batches</option>${batches.map(b => `<option value="${esc(b.batch)}" ${b.batch === batch ? "selected" : ""}>${esc(b.batch)} (${b.c})</option>`).join("")}</select></label>` : ""}
-        <label class="field shrink" style="width:150px"><span>Grade</span>
-          <select id="filter-grade"><option value="">All grades</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
-        <label class="field shrink" style="width:120px"><span>Section</span><input type="text" id="filter-section" value="${esc(section)}" placeholder="All"></label>
+        ${isGradeTeacher() && CONTEXT.classes && CONTEXT.classes.length ? (
+          CONTEXT.classes.length === 1
+            ? `<label class="field shrink" style="width:170px"><span>Class</span><input value="Grade ${CONTEXT.classes[0].grade}${CONTEXT.classes[0].section ? " – " + esc(CONTEXT.classes[0].section) : ""}" disabled></label>`
+            : `<label class="field shrink" style="width:190px"><span>Class</span>
+                <select id="filter-class"><option value="">All my classes</option>${CONTEXT.classes.map(c => `<option value="${c.grade}|${c.section || ""}" ${String(c.grade) === grade && (c.section || "") === section ? "selected" : ""}>Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""}</option>`).join("")}</select></label>`
+        ) : `<label class="field shrink" style="width:150px"><span>Grade</span>
+          <select id="filter-grade"><option value="">All grades</option>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+        <label class="field shrink" style="width:120px"><span>Section</span><input type="text" id="filter-section" value="${esc(section)}" placeholder="All"></label>`}
         <label class="field"><span>Search name</span><input type="text" id="filter-q" value="${esc(params.get("q") || "")}" placeholder="Type a name…"></label>
       </div>
       <h2 style="margin-top:4px">${statusView === "passed" ? "Passed-out students" : "All students"} ${grade ? `— Grade ${esc(grade)}` : ""} <span style="font-weight:400;color:var(--muted);font-size:14px">(${students.length})</span></h2>
-      ${admin && statusView === "current" ? `<div class="promote-bar" id="promote-bar" style="display:none">
+      ${statusView === "current" ? `<div class="promote-bar" id="promote-bar" style="display:none">
         <span id="pick-count">0 selected</span>
-        <select id="promote-to"><option value="next">Move to next grade</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}">Set to Grade ${g}</option>`).join("")}</select>
+        <select id="promote-to"><option value="next">Move to next grade</option>${(admin ? gradeChoices() : []).map(g => `<option value="${g}">Set to Grade ${g}</option>`).join("")}</select>
         <input type="text" id="promote-section" placeholder="New section (optional)" style="width:150px">
         <button class="btn gold sm" id="promote-go">Apply</button>
-        <span style="width:1px;height:22px;background:var(--line)"></span>
+        ${admin ? `<span style="width:1px;height:22px;background:var(--line)"></span>
         <input type="number" id="grad-year" placeholder="Passed-out year" style="width:150px" value="${new Date().getFullYear()}">
-        <button class="btn sm" id="graduate-go">Mark passed out</button>
+        <button class="btn sm" id="graduate-go">Mark passed out</button>` : ""}
       </div>` : ""}
-      ${students.length ? `<table class="list"><thead><tr>${admin && statusView === "current" ? '<th style="width:34px"><input type="checkbox" id="pick-all"></th>' : (admin ? '<th style="width:34px"></th>' : "")}<th>Roll</th><th>Name</th><th>Class</th><th>${statusView === "passed" ? "Batch" : "Guardian"}</th><th>Contact</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p>No students found.${canManageClass() && statusView === "current" ? ` <a href="#/add-student">Add one</a>.` : ""}</p>`}
+      ${students.length ? `<table class="list"><thead><tr>${statusView === "current" ? '<th style="width:34px"><input type="checkbox" id="pick-all"></th>' : ""}<th>Roll</th><th>Name</th><th>Class</th><th>${statusView === "passed" ? "Batch" : "Guardian"}</th><th>Contact</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : `<p>No students found.${canManageClass() && statusView === "current" ? ` <a href="#/add-student">Add one</a>.` : ""}</p>`}
     </div>`);
   mountShell();
 
   const applyFilter = () => {
-    const g = $("#filter-grade").value, sec = $("#filter-section").value.trim(), query = $("#filter-q").value.trim();
+    let g = "", sec = "";
+    if ($("#filter-class")) {
+      const v = $("#filter-class").value;
+      if (v) { const [cg, cs] = v.split("|"); g = cg; sec = cs; }
+    } else if ($("#filter-grade")) {
+      g = $("#filter-grade").value; sec = $("#filter-section").value.trim();
+    }
+    const query = $("#filter-q").value.trim();
     const bt = $("#filter-batch") ? $("#filter-batch").value : "";
     const parts = [
       statusView === "passed" && "status=passed",
@@ -465,8 +578,9 @@ async function viewStudents() {
     ].filter(Boolean).join("&");
     location.hash = "#/students" + (parts ? "?" + parts : "");
   };
-  $("#filter-grade").onchange = applyFilter;
-  $("#filter-section").onchange = applyFilter;
+  if ($("#filter-grade")) $("#filter-grade").onchange = applyFilter;
+  if ($("#filter-section")) $("#filter-section").onchange = applyFilter;
+  if ($("#filter-class")) $("#filter-class").onchange = applyFilter;
   if ($("#filter-batch")) $("#filter-batch").onchange = applyFilter;
   let qt;
   $("#filter-q").oninput = () => { clearTimeout(qt); qt = setTimeout(applyFilter, 350); };
@@ -482,7 +596,7 @@ async function viewStudents() {
     openStudentModal(s);
   });
 
-  if (admin && statusView === "current") {
+  if (statusView === "current") {
     const picks = () => $$(".pick").filter(c => c.checked).map(c => Number(c.closest("tr").dataset.id));
     const refresh = () => {
       const n = picks().length;
@@ -491,7 +605,7 @@ async function viewStudents() {
     };
     $$(".pick").forEach(c => c.onchange = refresh);
     if ($("#pick-all")) $("#pick-all").onchange = e => { $$(".pick").forEach(c => c.checked = e.target.checked); refresh(); };
-    $("#graduate-go").onclick = async () => {
+    if ($("#graduate-go")) $("#graduate-go").onclick = async () => {
       const ids = picks();
       if (!ids.length) return;
       const year = $("#grad-year").value.trim();
@@ -524,9 +638,9 @@ async function viewAddStudent() {
       <form id="add-st">
         <div class="row">
           <label class="field"><span>Full name</span><input type="text" name="name" required></label>
-          <label class="field shrink" style="width:100px"><span>Grade</span>
-            <select name="grade">${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}">${g}</option>`).join("")}</select></label>
-          <label class="field shrink" style="width:90px"><span>Section</span><input type="text" name="section" placeholder="A"></label>
+          ${gtClasses() ? gtClassField("ast-class") : `<label class="field shrink" style="width:100px"><span>Grade</span>
+            <select name="grade">${gradeChoices().map(g => `<option value="${g}">${g}</option>`).join("")}</select></label>
+          <label class="field shrink" style="width:90px"><span>Section</span><input type="text" name="section" placeholder="A"></label>`}
           <label class="field shrink" style="width:80px"><span>Roll</span><input type="number" name="roll"></label>
         </div>
         <div class="row">
@@ -545,9 +659,9 @@ async function viewAddStudent() {
         <form id="bulk-st" style="margin-top:12px">
           <textarea name="names" placeholder="Aayushree Hajur Ghale&#10;Bibek Shrestha&#10;..."></textarea>
           <div class="row" style="margin-top:10px">
-            <label class="field shrink" style="width:120px"><span>Grade</span>
-              <select name="grade">${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}">${g}</option>`).join("")}</select></label>
-            <label class="field shrink" style="width:120px"><span>Section</span><input type="text" name="section"></label>
+            ${gtClasses() ? gtClassField("bst-class") : `<label class="field shrink" style="width:120px"><span>Grade</span>
+              <select name="grade">${gradeChoices().map(g => `<option value="${g}">${g}</option>`).join("")}</select></label>
+            <label class="field shrink" style="width:120px"><span>Section</span><input type="text" name="section"></label>`}
             <div class="shrink"><button class="btn" type="submit" style="margin-bottom:13px">Add all</button></div>
           </div>
         </form>
@@ -557,7 +671,10 @@ async function viewAddStudent() {
 
   async function saveStudent(form) {
     const f = new FormData(form);
-    await api("/students", { method: "POST", body: Object.fromEntries(f) });
+    const body = Object.fromEntries(f);
+    const gv = gtClassValue("ast-class");
+    if (gv) { body.grade = gv.grade; body.section = gv.section; }
+    await api("/students", { method: "POST", body });
   }
   $("#add-st").onsubmit = async e => {
     e.preventDefault();
@@ -581,7 +698,8 @@ async function viewAddStudent() {
     const names = String(f.get("names")).split("\n").map(s => s.trim()).filter(Boolean);
     if (!names.length) return;
     try {
-      await api("/students/bulk", { method: "POST", body: { names, grade: f.get("grade"), section: f.get("section") } });
+      const bv = gtClassValue("bst-class");
+      await api("/students/bulk", { method: "POST", body: { names, grade: bv ? bv.grade : f.get("grade"), section: bv ? bv.section : f.get("section") } });
       location.hash = "#/students";
     } catch (err) { $("#st-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; window.scrollTo({top:0}); }
   };
@@ -595,7 +713,7 @@ function openStudentModal(s) {
     <div id="modal-msg"></div>
     <div class="row"><label class="field"><span>Full name</span><input id="e-name" value="${esc(s.name)}"></label></div>
     <div class="row">
-      <label class="field shrink" style="width:100px"><span>Grade</span><select id="e-grade">${[1,2,3,4,5,6,7,8,9,10].map(g => `<option ${g === s.grade ? "selected" : ""}>${g}</option>`).join("")}</select></label>
+      <label class="field shrink" style="width:100px"><span>Grade</span><select id="e-grade">${gradeChoices().map(g => `<option ${g === s.grade ? "selected" : ""}>${g}</option>`).join("")}</select></label>
       <label class="field shrink" style="width:100px"><span>Section</span><input id="e-section" value="${esc(s.section || "")}"></label>
       <label class="field shrink" style="width:90px"><span>Roll</span><input type="number" id="e-roll" value="${esc(s.roll ?? "")}"></label>
       <label class="field shrink" style="width:160px"><span>Date of birth</span><input type="date" id="e-dob" value="${esc(s.dob || "")}"></label>
@@ -755,14 +873,16 @@ async function viewStudentProfile() {
 
   let guardians = [];
   if (canManageClass()) { try { guardians = await api("/students/" + s.id + "/guardians"); } catch {} }
+  let eca = [];
+  try { eca = await api("/students/" + s.id + "/eca"); } catch {}
   const infoRows = [
     ["Full name", s.name],
     ["Class", `Grade ${s.grade}${s.section ? " – " + s.section : ""}`],
     ["Roll number", s.roll ?? "—"],
     ["Grade teacher", p.classInfo && p.classInfo.teacher ? p.classInfo.teacher : "—"],
     ["Date of birth", s.dob || "—"],
-    ["Guardian", s.guardian || "—"],
-    ["Contact", s.contact || "—"],
+    ["Guardian", (p.linkedGuardians && p.linkedGuardians.length) ? p.linkedGuardians.map(g => g.name).join(", ") + " (app login)" : (s.guardian || "—")],
+    ["Contact", s.contact || ((p.linkedGuardians && p.linkedGuardians.length) ? p.linkedGuardians.map(g => g.email).join(", ") : "—")],
     ["Admission no.", s.admission || "—"]
   ];
   if (s.status === "passed") infoRows.push(["Status", "Passed out" + (s.batch ? " · Batch " + s.batch : "")]);
@@ -795,6 +915,12 @@ async function viewStudentProfile() {
         <div class="shrink"><button class="btn gold" type="submit" style="margin-bottom:13px">${p.login ? "Update login" : "Create login"}</button></div>
         ${p.login ? `<div class="shrink"><button class="btn danger" type="button" id="del-login" style="margin-bottom:13px">Remove login</button></div>` : ""}
       </div></form>
+    </div>` : ""}
+    ${eca.length ? `<div class="card">
+      <h2>ECA activities</h2>
+      <table class="list"><thead><tr><th>Activity</th><th>Instructor</th><th style="width:90px">Grade</th><th>Remark</th></tr></thead><tbody>
+      ${eca.map(a => `<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.instructors || "")}</td><td>${a.grade_val ? `<span class="badge done">${esc(a.grade_val)}</span>` : `<span class="muted">—</span>`}</td><td>${esc(a.remarks || "")}</td></tr>`).join("")}
+      </tbody></table>
     </div>` : ""}
     ${canManageClass() ? `<div class="card">
       <h2>Guardian logins</h2>
@@ -848,9 +974,54 @@ async function viewStudentProfile() {
   }
 }
 
+function bulkMarksGrid(rows, subjects, term, grade, section, extraCol) {
+  const gsel = (sid, subj, part, val) => `<select class="grade-select bm" data-sid="${sid}" data-subj="${esc(subj)}" data-part="${part}">
+    <option value=""></option>${GRADES.map(x => `<option ${x === val ? "selected" : ""}>${x}</option>`).join("")}</select>`;
+  return `<div class="bulk-wrap"><table class="list bulk-marks"><thead><tr><th style="width:52px">Roll</th><th>Name</th>
+    ${subjects.map(su => `<th colspan="2" style="text-align:center">${esc(su.length > 22 ? su.slice(0, 20) + "…" : su)}</th>`).join("")}<th></th></tr>
+    <tr><th></th><th></th>${subjects.map(() => `<th style="width:76px">TH</th><th style="width:76px">PR</th>`).join("")}<th></th></tr></thead><tbody>
+  ${rows.map(s => {
+    const mk = (s.report && s.report.marks) || {};
+    return `<tr data-sid="${s.id}"><td>${s.roll ?? ""}</td><td>${esc(s.name)}</td>
+      ${subjects.map(su => { const m = mk[su] || {}; return `<td>${gsel(s.id, su, "th", m.th)}</td><td>${gsel(s.id, su, "pr", m.pr)}</td>`; }).join("")}
+      <td class="r nowrap">${extraCol ? extraCol(s) : `<a class="btn ghost sm" href="#/entry?student=${s.id}&term=${encodeURIComponent(term)}">Details</a>`}</td></tr>`;
+  }).join("")}
+  </tbody></table></div>
+  <div class="actions" style="margin-top:14px">
+    <button class="btn gold save-class-marks" data-grade="${grade}" data-section="${esc(section || "")}">Save all marks</button>
+    <span class="bulk-msg"></span>
+  </div>`;
+}
+
+function bindBulkMarksSave(term) {
+  $$(".save-class-marks").forEach(btn => btn.onclick = async () => {
+    const card = btn.closest(".card");
+    const msgEl = card.querySelector(".bulk-msg");
+    const byStudent = {};
+    card.querySelectorAll(".bm").forEach(sel => {
+      if (!sel.value) return;
+      const sid = sel.dataset.sid, subj = sel.dataset.subj, part = sel.dataset.part;
+      byStudent[sid] = byStudent[sid] || {};
+      byStudent[sid][subj] = byStudent[sid][subj] || {};
+      byStudent[sid][subj][part] = sel.value;
+    });
+    const rows = Object.entries(byStudent).map(([studentId, marks]) => ({ studentId: Number(studentId), marks }));
+    if (!rows.length) { msgEl.innerHTML = `<span class="msg err" style="display:inline-block">No grades entered yet.</span>`; return; }
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const r = await api(`/marks/class/${btn.dataset.grade}/${encodeURIComponent(term)}`, { method: "PUT", body: { section: btn.dataset.section, rows } });
+      msgEl.innerHTML = `<span class="msg ok" style="display:inline-block">Saved marks for ${r.saved} student${r.saved === 1 ? "" : "s"}.</span>`;
+    } catch (err) {
+      msgEl.innerHTML = `<span class="msg err" style="display:inline-block">${esc(err.message)}</span>`;
+    }
+    btn.disabled = false; btn.textContent = "Save all marks";
+  });
+}
+
 async function viewMarks() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const term = params.get("term") || SETTINGS.current_term || TERMS[0];
+  if (!isSubjectTeacher()) { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
 
   if (isSubjectTeacher()) {
     let t = null;
@@ -868,11 +1039,8 @@ async function viewMarks() {
       const rows = await api(`/reports/class/${g.grade}/${encodeURIComponent(term)}${g.section ? `?section=${encodeURIComponent(g.section)}` : ""}`);
       cards += `<div class="card">
         <h2>Grade ${g.grade}${g.section ? " – " + esc(g.section) : ""} · ${esc(term)}</h2>
-        <p style="color:var(--muted);font-size:13px">Your subjects: ${g.subjects.map(s => `<span class="pill">${esc(s)}</span>`).join(" ")}</p>
-        <table class="list"><thead><tr><th>Roll</th><th>Name</th><th></th></tr></thead><tbody>
-        ${rows.map(s => `<tr><td>${s.roll ?? ""}</td><td>${esc(s.name)}</td>
-          <td class="r"><a class="btn sm" href="#/entry?student=${s.id}&term=${encodeURIComponent(term)}">Enter my subjects</a></td></tr>`).join("")}
-        </tbody></table></div>`;
+        <p style="color:var(--muted);font-size:13px">Your subjects: ${g.subjects.map(s => `<span class="pill">${esc(s)}</span>`).join(" ")} — enter grades for the whole class, then save once.</p>
+        ${bulkMarksGrid(rows, g.subjects, term, g.grade, g.section)}</div>`;
     }
     $("#app").innerHTML = shell("marks", `
       <div class="page-head"><h1>My Subjects</h1>
@@ -882,6 +1050,7 @@ async function viewMarks() {
       ${groups.length ? cards : `<div class="card"><p>You have not been assigned to any class yet. Ask your grade teacher to add you.</p></div>`}`);
     mountShell();
     $("#st-term").onchange = e => { location.hash = "#/marks?term=" + encodeURIComponent(e.target.value); };
+    bindBulkMarksSave(term);
     return;
   }
 
@@ -890,27 +1059,18 @@ async function viewMarks() {
   let listHtml = "";
   if (grade) {
     const rows = await api(`/reports/class/${grade}/${encodeURIComponent(term)}${section ? `?section=${encodeURIComponent(section)}` : ""}`);
+    const cur = await api("/curriculum/" + grade).catch(() => null);
     const done = rows.filter(s => s.report).length;
     listHtml = rows.length ? `
       <div class="progress-line"><div class="bar"><span style="width:${rows.length ? Math.round(done / rows.length * 100) : 0}%"></span></div>
         <span class="lbl">${done}/${rows.length} entered</span></div>
-      <table class="list"><thead><tr><th>Roll</th><th>Name</th><th>Status</th><th>Attendance</th><th></th></tr></thead><tbody>
-      ${rows.map(s => {
-        let att = "";
-        if (s.report && s.report.attendance && s.report.attendance.total) {
-          const p = Number(s.report.attendance.present), t = Number(s.report.attendance.total);
-          if (t > 0) att = Math.round(p / t * 100) + "%";
-        }
-        return `<tr>
-        <td>${s.roll ?? ""}</td><td>${esc(s.name)}</td>
-        <td>${s.report ? '<span class="badge done">Entered</span>' : '<span class="badge empty">Pending</span>'}</td>
-        <td>${att}</td>
-        <td class="r">
-          <a class="btn sm" href="#/entry?student=${s.id}&term=${encodeURIComponent(term)}">Enter marks</a>
-          <a class="btn ghost sm" href="#/print?student=${s.id}&term=${encodeURIComponent(term)}">Print</a>
-        </td></tr>`;
-      }).join("")}
-      </tbody></table>
+      <p style="color:var(--muted);font-size:13px">Enter grades for the whole class below, then save once. Open Details for attendance, non-academic grades and remarks.</p>
+      ${(() => {
+        const subjects = (cur && cur.subjects ? cur.subjects.map(x => x.name) : []);
+        return bulkMarksGrid(rows, subjects, term, grade, section, s => `
+          <a class="btn ghost sm" href="#/entry?student=${s.id}&term=${encodeURIComponent(term)}">Details</a>
+          <a class="btn ghost sm" href="#/print?student=${s.id}&term=${encodeURIComponent(term)}">Print</a>`);
+      })()}
       <div class="actions" style="margin-top:14px">
         <a class="btn gold" href="#/print?grade=${grade}&section=${encodeURIComponent(section)}&term=${encodeURIComponent(term)}">Print whole class</a>
         <a class="btn ghost" href="#/print?grade=${grade}&section=${encodeURIComponent(section)}&term=${encodeURIComponent(term)}&only=entered">Print entered only</a>
@@ -932,9 +1092,9 @@ async function viewMarks() {
     <div class="stars">★ ★ ★ ★ ★ ★</div>
     <div class="card">
       <div class="row">
-        <label class="field"><span>Grade</span>
-          <select id="m-grade"><option value="">Choose grade</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
-        <label class="field"><span>Section (optional)</span><input type="text" id="m-section" value="${esc(section)}" placeholder="A"></label>
+        ${gtClasses() ? gtClassField("m-class", grade, section) : `<label class="field"><span>Grade</span>
+          <select id="m-grade"><option value="">Choose grade</option>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+        <label class="field"><span>Section (optional)</span><input type="text" id="m-section" value="${esc(section)}" placeholder="A"></label>`}
         <label class="field"><span>Term</span>
           <select id="m-term">${TERMS.map(t => `<option ${t === term ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <div class="shrink"><button class="btn" id="m-go" style="margin-bottom:13px">Load class</button></div>
@@ -942,10 +1102,13 @@ async function viewMarks() {
     </div>
     ${grade ? `<div class="card"><h2>Grade ${esc(grade)}${section ? " – " + esc(section) : ""} · ${esc(term)}</h2>${listHtml}</div>` : ""}`);
   mountShell();
+  bindBulkMarksSave(term);
   $("#m-go").onclick = () => {
-    const g = $("#m-grade").value;
+    const gv = gtClassValue("m-class");
+    const g = gv ? gv.grade : $("#m-grade").value;
+    const sec = gv ? gv.section : $("#m-section").value.trim();
     if (!g) return;
-    location.hash = `#/marks?grade=${g}&section=${encodeURIComponent($("#m-section").value.trim())}&term=${encodeURIComponent($("#m-term").value)}`;
+    location.hash = `#/marks?grade=${g}&section=${encodeURIComponent(sec)}&term=${encodeURIComponent($("#m-term").value)}`;
   };
   if ($("#ct-go")) $("#ct-go").onclick = async () => {
     const fromTerm = $("#ct-from").value, mode = $("#ct-mode").value;
@@ -1459,6 +1622,7 @@ async function viewPrint() {
 
 async function viewAnalytics() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
   const grade = params.get("grade") || "";
   const section = params.get("section") || "";
   const term = params.get("term") || SETTINGS.current_term || TERMS[0];
@@ -1471,6 +1635,8 @@ async function viewAnalytics() {
     const seen = {};
     (mine.subjects || []).forEach(s => { seen[s.grade + "|" + s.section] = { grade: s.grade, section: s.section }; });
     myClasses = Object.values(seen);
+  } else if (gtClasses()) {
+    myClasses = gtClasses().map(c => ({ grade: c.grade, section: c.section || "" }));
   }
 
   let body = `<p>Choose a grade and term to see rankings, averages and attendance.</p>`;
@@ -1531,10 +1697,11 @@ async function viewAnalytics() {
     <div class="page-head"><h1>Analytics</h1></div>
     <div class="stars">★ ★ ★ ★ ★ ★</div>
     <div class="card"><div class="row">
-      ${myClasses ? `<label class="field"><span>Class</span>
+      ${myClasses && myClasses.length === 1 && isGradeTeacher() ? `<label class="field shrink" style="width:190px"><span>Class</span><input value="Grade ${myClasses[0].grade}${myClasses[0].section ? " – " + esc(myClasses[0].section) : ""}" disabled></label>`
+      : myClasses ? `<label class="field"><span>Class</span>
         <select id="a-classpick"><option value="">Choose class</option>${myClasses.map(c => `<option value="${c.grade}|${c.section}" ${String(c.grade) === grade && c.section === section ? "selected" : ""}>Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""}</option>`).join("")}</select></label>`
       : `<label class="field"><span>Grade</span>
-        <select id="a-grade"><option value="">Choose grade</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+        <select id="a-grade"><option value="">Choose grade</option>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
       <label class="field"><span>Section (optional)</span><input type="text" id="a-section" value="${esc(section)}" placeholder="A"></label>`}
       <label class="field"><span>Term</span><select id="a-term">${TERMS.map(t => `<option ${t === term ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <div class="shrink"><button class="btn" id="a-go" style="margin-bottom:13px">Load</button></div>
@@ -1544,9 +1711,12 @@ async function viewAnalytics() {
   $("#a-go").onclick = () => {
     let g, sec;
     if (myClasses) {
-      const v = $("#a-classpick").value;
-      if (!v) return;
-      [g, sec] = v.split("|");
+      if (!$("#a-classpick")) { g = String(myClasses[0].grade); sec = myClasses[0].section || ""; }
+      else {
+        const v = $("#a-classpick").value;
+        if (!v) return;
+        [g, sec] = v.split("|");
+      }
     } else {
       g = $("#a-grade").value;
       if (!g) return;
@@ -1619,7 +1789,7 @@ async function viewClasses() {
         <div id="cl-msg"></div>
         <form id="add-class"><div class="row">
           <label class="field shrink" style="width:130px"><span>Grade</span>
-            <select name="grade">${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>
+            <select name="grade">${gradeChoices().map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>
           <label class="field shrink" style="width:120px"><span>Section</span><input type="text" name="section" placeholder="A"></label>
           <label class="field"><span>Grade teacher</span>
             <select name="grade_teacher_id"><option value="">Assign later</option>${gradeTeachers.map(u => `<option value="${u.id}">${esc(u.name)} (${esc(u.role)})</option>`).join("")}</select></label>
@@ -1851,6 +2021,7 @@ async function viewTeachers() {
 async function viewAttendance() {
   if (!canManageClass()) { location.hash = "#/dashboard"; return; }
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
   const grade = params.get("grade") || "";
   const section = params.get("section") || "";
   const today = new Date().toISOString().slice(0, 10);
@@ -1910,9 +2081,9 @@ async function viewAttendance() {
     <div class="page-head"><h1>Attendance register</h1></div>
     <div class="stars">★ ★ ★ ★ ★ ★</div>
     <div class="card"><div class="row">
-      <label class="field"><span>Grade</span>
-        <select id="at-grade"><option value="">Choose grade</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
-      <label class="field"><span>Section</span><input type="text" id="at-section" value="${esc(section)}" placeholder="A"></label>
+      ${gtClasses() ? gtClassField("at-class", grade, section) : `<label class="field"><span>Grade</span>
+        <select id="at-grade"><option value="">Choose grade</option>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+      <label class="field"><span>Section</span><input type="text" id="at-section" value="${esc(section)}" placeholder="A"></label>`}
       <label class="field shrink" style="width:180px"><span>Date</span><input type="date" id="at-date" value="${esc(date)}"></label>
       <div class="shrink"><button class="btn" id="at-go" style="margin-bottom:13px">Open register</button></div>
     </div></div>
@@ -1920,9 +2091,11 @@ async function viewAttendance() {
   mountShell();
 
   $("#at-go").onclick = () => {
-    const g = $("#at-grade").value;
+    const gv = gtClassValue("at-class");
+    const g = gv ? gv.grade : $("#at-grade").value;
+    const sec = gv ? gv.section : $("#at-section").value.trim();
     if (!g) return;
-    location.hash = `#/attendance?grade=${g}&section=${encodeURIComponent($("#at-section").value.trim())}&date=${$("#at-date").value}`;
+    location.hash = `#/attendance?grade=${g}&section=${encodeURIComponent(sec)}&date=${$("#at-date").value}`;
   };
   $("#at-date").onchange = () => { if (grade) location.hash = `#/attendance?grade=${grade}&section=${encodeURIComponent(section)}&date=${$("#at-date").value}`; };
 
@@ -2014,6 +2187,7 @@ async function viewEca() {
 }
 
 async function viewEcaActivity() {
+  const gtNote = isGradeTeacher() ? `<p class="muted" style="font-size:13px;margin:0 0 8px">Showing only students from your class.</p>` : "";
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const id = params.get("id");
   if (!id) { location.hash = "#/eca"; return; }
@@ -2052,16 +2226,16 @@ async function viewEcaActivity() {
       <h2>Enrolled students <span class="count">(${act.students.length})</span></h2>
       ${act.students.length ? `<table class="list"><thead><tr><th>Name</th><th>Class</th><th>ECA Grade</th><th>Remark</th><th></th></tr></thead><tbody>${enrolledRows}</tbody></table>` : `<p class="muted">No students enrolled yet. Use "Add students" below.</p>`}
     </div>
-    <div class="card">
+    ${act.canManage ? `<div class="card">
       <h2>Add students to this activity</h2>
       <div class="row">
         <label class="field shrink" style="width:150px"><span>Filter grade</span>
-          <select id="enroll-grade"><option value="">All grades</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>
+          <select id="enroll-grade"><option value="">All grades</option>${gradeChoices().map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>
         <label class="field"><span>Search name</span><input type="text" id="enroll-q" placeholder="Type a name…"></label>
       </div>
       <div id="enroll-list" class="enroll-list"></div>
       <div class="actions" style="margin-top:12px"><button class="btn gold" id="enroll-go">Add selected</button><span id="enroll-msg"></span></div>
-    </div>`;
+    </div>` : ""}`;
 
   $("#app").innerHTML = shell("eca", `
     <div class="page-head">
@@ -2069,6 +2243,7 @@ async function viewEcaActivity() {
       <div class="actions"><a class="btn ghost" href="#/eca">Back</a></div>
     </div>
     <div class="stars">★ ★ ★ ★ ★ ★</div>
+    ${gtNote}
     ${act.description ? `<p style="color:var(--muted);margin-top:-6px">${esc(act.description)}</p>` : ""}
     <div class="card">
       <h2>Instructors</h2>
@@ -2152,6 +2327,7 @@ async function viewEcaActivity() {
     render();
   });
 
+  if (!act.canManage || !$("#enroll-grade")) return;
   const enrolledIds = new Set(act.students.map(s => s.id));
   const loadEnroll = async () => {
     const g = $("#enroll-grade").value;
@@ -2197,6 +2373,7 @@ async function viewHomework() {
     return;
   }
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
   const grade = params.get("grade") || "";
   const section = params.get("section") || "";
   const canPost = isAdmin() || isGradeTeacher() || isSubjectTeacher();
@@ -2235,9 +2412,9 @@ async function viewHomework() {
       <div id="hw-msg"></div>
       <form id="add-hw">
         <div class="row">
-          <label class="field shrink" style="width:120px"><span>Grade</span>
-            <select name="grade" id="hw-grade" required>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
-          <label class="field shrink" style="width:110px"><span>Section</span><input name="section" value="${esc(section)}" placeholder="A"></label>
+          ${gtClasses() ? gtClassField("hw-class", grade, section) : `<label class="field shrink" style="width:120px"><span>Grade</span>
+            <select name="grade" id="hw-grade" required>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+          <label class="field shrink" style="width:110px"><span>Section</span><input name="section" value="${esc(section)}" placeholder="A"></label>`}
           <label class="field shrink" style="width:200px"><span>Subject</span><select name="subject" id="hw-subject"><option value="">— none —</option>${subjectOptions}</select></label>
           <label class="field shrink" style="width:160px"><span>Due date</span><input type="date" name="due_date"></label>
         </div>
@@ -2249,26 +2426,31 @@ async function viewHomework() {
       </form>
     </div>` : ""}
     <div class="card">
-      <div class="row" style="margin-bottom:12px">
-        <label class="field shrink" style="width:150px"><span>Filter grade</span>
-          <select id="f-grade"><option value="">All grades</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
-        <label class="field shrink" style="width:120px"><span>Section</span><input id="f-section" value="${esc(section)}" placeholder="All"></label>
-      </div>
+      ${gtClasses() && gtClasses().length === 1 ? "" : `<div class="row" style="margin-bottom:12px">
+        ${gtClasses() ? `<label class="field shrink" style="width:200px"><span>Class</span>
+          <select id="f-class"><option value="">All my classes</option>${gtClasses().map(c => `<option value="${c.grade}|${c.section || ""}" ${String(c.grade) === grade && (c.section || "") === section ? "selected" : ""}>Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""}</option>`).join("")}</select></label>`
+        : `<label class="field shrink" style="width:150px"><span>Filter grade</span>
+          <select id="f-grade"><option value="">All grades</option>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+        <label class="field shrink" style="width:120px"><span>Section</span><input id="f-section" value="${esc(section)}" placeholder="All"></label>`}
+      </div>`}
       <h2>Assignments <span class="count">(${list.length})</span></h2>
       ${list.length ? `<div class="hw-grid">${cards}</div>` : `<p class="muted">No homework posted${grade ? " for this class" : ""} yet.</p>`}
     </div>`);
   mountShell();
 
   const applyF = () => {
-    const g = $("#f-grade").value, sec = $("#f-section").value.trim();
+    let g = "", sec = "";
+    if ($("#f-class")) { const v = $("#f-class").value; if (v) { const parts = v.split("|"); g = parts[0]; sec = parts[1]; } }
+    else if ($("#f-grade")) { g = $("#f-grade").value; sec = $("#f-section").value.trim(); }
     const p = [g && "grade=" + g, sec && "section=" + encodeURIComponent(sec)].filter(Boolean).join("&");
     location.hash = "#/homework" + (p ? "?" + p : "");
   };
-  $("#f-grade").onchange = applyF;
-  $("#f-section").onchange = applyF;
+  if ($("#f-grade")) $("#f-grade").onchange = applyF;
+  if ($("#f-section")) $("#f-section").onchange = applyF;
+  if ($("#f-class")) $("#f-class").onchange = applyF;
 
   if (canPost) {
-    $("#hw-grade").onchange = async () => {
+    if ($("#hw-grade")) $("#hw-grade").onchange = async () => {
       const g = $("#hw-grade").value;
       try {
         const cur = await api("/curriculum/" + g);
@@ -2278,8 +2460,11 @@ async function viewHomework() {
     $("#add-hw").onsubmit = async e => {
       e.preventDefault();
       const f = new FormData(e.target);
+      const body = Object.fromEntries(f);
+      const gv = gtClassValue("hw-class");
+      if (gv) { body.grade = gv.grade; body.section = gv.section; }
       try {
-        await api("/homework", { method: "POST", body: Object.fromEntries(f) });
+        await api("/homework", { method: "POST", body });
         render();
       } catch (err) { $("#hw-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
     };
@@ -2369,7 +2554,7 @@ async function viewExam() {
 
   const editable = isAdmin();
   const rowHtml = r => `<tr class="ex-row">
-    <td><select class="ex-grade" ${editable ? "" : "disabled"}><option value="">Grade</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${g === r.grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></td>
+    <td><select class="ex-grade" ${editable ? "" : "disabled"}><option value="">Grade</option>${gradeChoices().map(g => `<option value="${g}" ${g === r.grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></td>
     <td><input class="ex-subject" value="${esc(r.subject || "")}" placeholder="Subject" ${editable ? "" : "disabled"}></td>
     <td><input type="date" class="ex-date" value="${esc(r.date || "")}" ${editable ? "" : "disabled"}></td>
     <td><input type="time" class="ex-start" value="${esc(r.start_time || "")}" ${editable ? "" : "disabled"}></td>
@@ -2445,7 +2630,7 @@ async function viewNotices() {
         <div class="row">
           <label class="field"><span>Title</span><input name="title" placeholder="e.g. Parents' Day on Friday" required></label>
           <label class="field shrink" style="width:180px"><span>For</span>
-            <select name="grade"><option value="">Whole school</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>
+            <select name="grade"><option value="">Whole school</option>${gradeChoices().map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>
         </div>
         <label class="field"><span>Details (optional)</span><textarea name="body" placeholder="Write the announcement…"></textarea></label>
         <label class="check" style="margin:8px 0"><input type="checkbox" name="pinned"> Pin to top</label>
@@ -2488,6 +2673,7 @@ async function viewTimetable() {
   }
 
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
+  { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
   const grade = params.get("grade") || "";
   const section = params.get("section") || "";
   const canEdit = isAdmin() || isGradeTeacher();
@@ -2526,17 +2712,19 @@ async function viewTimetable() {
     <div class="page-head"><h1>Class Timetable</h1></div>
     <div class="stars">★ ★ ★ ★ ★ ★</div>
     <div class="card"><div class="row">
-      <label class="field"><span>Grade</span>
-        <select id="tt-grade"><option value="">Choose grade</option>${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
-      <label class="field"><span>Section</span><input id="tt-section" value="${esc(section)}" placeholder="A"></label>
+      ${gtClasses() ? gtClassField("tt-class", grade, section) : `<label class="field"><span>Grade</span>
+        <select id="tt-grade"><option value="">Choose grade</option>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+      <label class="field"><span>Section</span><input id="tt-section" value="${esc(section)}" placeholder="A"></label>`}
       <div class="shrink"><button class="btn" id="tt-go" style="margin-bottom:13px">Open</button></div>
     </div></div>
     ${gridCard}`);
   mountShell();
   $("#tt-go").onclick = () => {
-    const g = $("#tt-grade").value;
+    const gv = gtClassValue("tt-class");
+    const g = gv ? gv.grade : $("#tt-grade").value;
+    const sec = gv ? gv.section : $("#tt-section").value.trim();
     if (!g) return;
-    location.hash = `#/timetable?grade=${g}&section=${encodeURIComponent($("#tt-section").value.trim())}`;
+    location.hash = `#/timetable?grade=${g}&section=${encodeURIComponent(sec)}`;
   };
   if (grade && canEdit && $("#save-tt")) {
     $("#save-tt").onclick = async () => {
@@ -2703,7 +2891,7 @@ async function viewCurriculum() {
     <div class="stars">★ ★ ★ ★ ★ ★</div>
     <div class="card"><div class="row">
       <label class="field shrink" style="width:180px"><span>Grade</span>
-        <select id="c-grade">${[1,2,3,4,5,6,7,8,9,10].map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
+        <select id="c-grade">${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
       <div style="align-self:center;color:var(--muted);font-size:13px">
         ${cur.type === "gpa" ? "GPA marksheet — subjects with credit hours, TH/PR grading." : "Descriptive marksheet — learning outcomes graded per subject. One outcome per line in each box."}
         ${admin ? "" : " Editing is restricted to administrators."}
@@ -2758,8 +2946,44 @@ async function viewCurriculum() {
   };
 }
 
+async function viewInbox() {
+  const data = await api("/notifications");
+  const items = data.items || [];
+  const fmt = iso => {
+    const today = new Date().toISOString().slice(0, 10);
+    return iso.slice(0, 10) === today ? new Date(iso).toTimeString().slice(0, 5) : iso.slice(0, 10);
+  };
+  $("#app").innerHTML = shell("inbox", `
+    <div class="page-head"><h1>Inbox</h1>
+      ${items.some(i => !i.read) ? `<button class="btn ghost" id="read-all">Mark all read</button>` : ""}
+    </div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    <div class="card">
+      ${items.length ? `<div class="inbox-list">
+        ${items.map(i => `<a class="inbox-item ${i.read ? "" : "unread"}" href="${i.link || "#/dashboard"}" data-id="${i.id}">
+          <span class="dot"></span>
+          <span class="ibody"><b>${esc(i.title)}</b>${i.body ? `<span class="muted">${esc(i.body)}</span>` : ""}</span>
+          <span class="when">${fmt(i.created_at)}</span>
+        </a>`).join("")}
+      </div>` : `<p class="muted" style="margin:6px 0">Nothing here yet. Notices, homework and attendance alerts will appear in this inbox.</p>`}
+    </div>`);
+  mountShell();
+  if ($("#read-all")) $("#read-all").onclick = async () => {
+    await api("/notifications/read", { method: "POST", body: { all: true } });
+    render();
+  };
+  $$(".inbox-item").forEach(a => a.addEventListener("click", () => {
+    const id = Number(a.dataset.id);
+    if (a.classList.contains("unread")) {
+      api("/notifications/read", { method: "POST", body: { ids: [id] } }).catch(() => {});
+      a.classList.remove("unread");
+    }
+  }));
+}
+
 async function viewSettings() {
   const admin = USER.role === "admin";
+  const roleFilter = new URLSearchParams(location.hash.split("?")[1] || "").get("role") || "";
   const users = admin ? await api("/users") : [];
   $("#app").innerHTML = shell("settings", `
     <div class="page-head"><h1>Settings</h1></div>
@@ -2788,11 +3012,35 @@ async function viewSettings() {
       </form>
     </div>
     <div class="card">
-      <h2>Teacher accounts</h2>
-      <table class="list"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th></th></tr></thead><tbody>
-      ${users.map(u => `<tr data-id="${u.id}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(u.role)}</td>
-        <td class="r">${u.id === USER.id ? "" : `<button class="btn danger sm del-user">Remove</button>`}</td></tr>`).join("")}
-      </tbody></table>
+      <h2>Staff accounts</h2>
+      ${(() => {
+        const PILLS = [["", "All"], ["admin", "Administrators"], ["grade_teacher", "Grade Teachers"], ["subject_teacher", "Subject Teachers"], ["eca_incharge", "ECA Incharge"], ["eca_instructor", "ECA Instructors"], ["guardian", "Guardians"]];
+        return `<div class="role-pills">${PILLS.map(([v, l]) => {
+          const c = v ? users.filter(u => u.role === v).length : users.length;
+          return `<a class="${roleFilter === v ? "active" : ""}" href="#/settings${v ? "?role=" + v : ""}">${l}&nbsp;<span>${c}</span></a>`;
+        }).join("")}</div>`;
+      })()}
+      ${(() => {
+        const ROLE_LABELS = { admin: "Administrators", grade_teacher: "Grade Teachers", subject_teacher: "Subject Teachers", eca_incharge: "ECA Incharge", eca_instructor: "ECA Instructors" };
+        const order = ["admin", "grade_teacher", "subject_teacher", "eca_incharge", "eca_instructor"].filter(r => !roleFilter || r === roleFilter);
+        return order.map(role => {
+          const group = users.filter(u => u.role === role);
+          if (!group.length) return "";
+          return `<h3 style="margin:14px 0 4px">${ROLE_LABELS[role]} <span class="count">(${group.length})</span></h3>
+          <table class="list"><tbody>
+          ${group.map(u => `<tr data-id="${u.id}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
+            <td class="r">${u.id === USER.id ? `<span class="muted" style="font-size:12px">you</span>` : `<button class="btn danger sm del-user">Remove</button>`}</td></tr>`).join("")}
+          </tbody></table>`;
+        }).join("");
+      })()}
+      ${users.some(u => u.role === "guardian") && (!roleFilter || roleFilter === "guardian") ? `
+      <h3 style="margin:14px 0 4px">Guardians <span class="count">(${users.filter(u => u.role === "guardian").length})</span></h3>
+      <p class="muted" style="font-size:12.5px;margin:0 0 6px">Guardian accounts are created and linked from each student's profile page — listed here for reference.</p>
+      <table class="list"><tbody>
+      ${users.filter(u => u.role === "guardian").map(u => `<tr data-id="${u.id}"><td>${esc(u.name)}</td><td>${esc(u.email)}</td>
+        <td>${u.children ? `<span class="muted" style="font-size:12.5px">${esc(u.children)}</span>` : ""}</td>
+        <td class="r"><button class="btn danger sm del-user">Remove</button></td></tr>`).join("")}
+      </tbody></table>` : ""}
       <h3>Add account</h3>
       <form id="user-form"><div class="row">
         <label class="field"><span>Name</span><input type="text" name="name" required></label>
@@ -2802,6 +3050,19 @@ async function viewSettings() {
           <select name="role"><option value="grade_teacher">Grade Teacher</option><option value="eca_incharge">ECA Incharge</option><option value="admin">Admin</option></select></label>
         <div class="shrink"><button class="btn" type="submit" style="margin-bottom:13px">Add</button></div>
       </div></form>
+    </div>` : ""}
+    ${!isStudent() && !isGuardian() ? `<div class="card">
+      <h2>My account</h2>
+      <form id="me-form"><div class="row">
+        <label class="field"><span>Name</span><input name="name" value="${esc(USER.name)}" required></label>
+        <label class="field"><span>Login email</span><input name="email" type="email" value="${esc(USER.email)}" required></label>
+        <div class="shrink"><button class="btn gold" type="submit" style="margin-bottom:13px">Save</button></div>
+      </div></form>
+    </div>` : ""}
+    ${isGradeTeacher() && CONTEXT.classes && CONTEXT.classes.length ? `<div class="card">
+      <h2>My class${CONTEXT.classes.length > 1 ? "es" : ""}</h2>
+      <div class="gchild-links">${CONTEXT.classes.map(c => `<a class="btn ghost sm" href="#/students">Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""}</a>`).join("")}</div>
+      <p class="muted" style="font-size:12.5px;margin:8px 0 0">To change class assignments, ask an administrator.</p>
     </div>` : ""}
     <div class="card">
       <h2>Change my password</h2>
@@ -2813,6 +3074,16 @@ async function viewSettings() {
     </div>`);
   mountShell();
   const msg = (html) => { $("#set-msg").innerHTML = html; window.scrollTo({ top: 0, behavior: "smooth" }); };
+  if ($("#me-form")) $("#me-form").onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api("/me", { method: "PUT", body: { name: f.get("name"), email: f.get("email") } });
+      USER.name = String(f.get("name")).trim(); USER.email = String(f.get("email")).trim().toLowerCase();
+      msg(`<div class="msg ok">Account updated.</div>`);
+      setTimeout(render, 700);
+    } catch (err) { msg(`<div class="msg err">${esc(err.message)}</div>`); }
+  };
   if (admin) {
     $("#school-form").onsubmit = async e => {
       e.preventDefault();
@@ -3030,7 +3301,8 @@ const ROUTES = {
   activity: viewEcaActivity,
   print: viewPrint,
   curriculum: viewCurriculum,
-  settings: viewSettings
+  settings: viewSettings,
+  inbox: viewInbox
 };
 
 async function render() {
@@ -3051,16 +3323,16 @@ async function render() {
   const view = ROUTES[route] || viewDashboard;
   const adminRoutes = ["curriculum", "settings"];
   const staffRoutes = ["students", "reports"];
-  if (isSubjectTeacher() && (adminRoutes.includes(route) || staffRoutes.includes(route) || route === "classes" || route === "teachers" || route === "add-student" || route === "attendance" || route === "notices")) {
+  if (isSubjectTeacher() && (adminRoutes.includes(route) || staffRoutes.includes(route) || route === "classes" || route === "teachers" || route === "add-student" || route === "attendance")) {
     location.hash = "#/dashboard"; return;
   }
-  if (isGuardian() && !["dashboard", "gresults", "gatt", "ghw", "gtt", "myprint", "exams", "exam", "notices"].includes(route)) {
+  if (isGuardian() && !["dashboard", "gresults", "gatt", "ghw", "gtt", "myprint", "exams", "exam", "notices", "inbox"].includes(route)) {
     location.hash = "#/dashboard"; return;
   }
-  if (isStudent() && !["dashboard", "myresults", "myprint", "homework", "exams", "exam", "notices", "timetable"].includes(route)) {
+  if (isStudent() && !["dashboard", "myresults", "myprint", "homework", "exams", "exam", "notices", "timetable", "inbox"].includes(route)) {
     location.hash = "#/dashboard"; return;
   }
-  if ((isEcaIncharge() || isEcaInstructor()) && !["dashboard", "eca", "activity"].includes(route)) {
+  if ((isEcaIncharge() || isEcaInstructor()) && !["dashboard", "eca", "activity", "inbox"].includes(route)) {
     location.hash = "#/dashboard"; return;
   }
   if (isGradeTeacher() && route === "curriculum") { location.hash = "#/dashboard"; return; }

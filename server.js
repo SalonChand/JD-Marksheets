@@ -58,6 +58,17 @@ CREATE TABLE IF NOT EXISTS teacher_subjects (
   section TEXT NOT NULL DEFAULT '',
   subject TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT DEFAULT '',
+  link TEXT DEFAULT '',
+  created_at TEXT,
+  read INTEGER DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, read, id);
 CREATE TABLE IF NOT EXISTS attendance (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   student_id INTEGER NOT NULL,
@@ -289,13 +300,13 @@ function auth(req, res, next) {
   if (user.role === "student") {
     const allowed = ["/api/me", "/api/settings", "/api/grade-scale", "/api/my/report", "/api/my/homework", "/api/my/timetable", "/api/notices", "/api/today", "/api/exams"];
     const path = req.path;
-    const ok = allowed.includes(path) || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/");
+    const ok = allowed.includes(path) || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/") || path.startsWith("/api/notifications");
     if (!ok) return res.status(403).json({ error: "Not allowed" });
   }
   if (user.role === "guardian") {
     const allowed = ["/api/me", "/api/settings", "/api/grade-scale", "/api/notices", "/api/exams"];
     const path = req.path;
-    const ok = allowed.includes(path) || path.startsWith("/api/guardian/") || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/");
+    const ok = allowed.includes(path) || path.startsWith("/api/guardian/") || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/") || path.startsWith("/api/notifications");
     if (!ok) return res.status(403).json({ error: "Not allowed" });
   }
   next();
@@ -308,6 +319,55 @@ function gradeTeacherOrAdmin(req, res, next) {
   if (req.user.role !== "admin" && req.user.role !== "grade_teacher") return res.status(403).json({ error: "Grade teacher or admin only" });
   next();
 }
+
+function notifyUsers(userIds, type, title, body, link) {
+  const now = new Date().toISOString();
+  const ins = db.prepare("INSERT INTO notifications(user_id,type,title,body,link,created_at) VALUES(?,?,?,?,?,?)");
+  const seen = new Set();
+  for (const raw of userIds) {
+    const uid = Number(raw);
+    if (!uid || seen.has(uid)) continue;
+    seen.add(uid);
+    ins.run(uid, type, String(title).slice(0, 140), String(body || "").slice(0, 300), link || "", now);
+  }
+  return seen.size;
+}
+
+function audienceForStudents(studentIds) {
+  if (!studentIds.length) return [];
+  const qs = studentIds.map(() => "?").join(",");
+  const su = db.prepare(`SELECT id FROM users WHERE role='student' AND student_id IN (${qs})`).all(...studentIds).map(r => r.id);
+  const gu = db.prepare(`SELECT DISTINCT guardian_id AS id FROM guardian_students WHERE student_id IN (${qs})`).all(...studentIds).map(r => r.id);
+  return su.concat(gu);
+}
+
+function studentsOf(grade, section) {
+  let sql = "SELECT id FROM students WHERE active=1 AND (status IS NULL OR status='current') AND grade=?";
+  const p = [Number(grade)];
+  if (section) { sql += " AND section=?"; p.push(String(section).toUpperCase()); }
+  return db.prepare(sql).all(...p).map(r => r.id);
+}
+
+app.get("/api/notifications", auth, (req, res) => {
+  const items = db.prepare("SELECT id,type,title,body,link,created_at,read FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 50").all(req.user.id);
+  const unread = db.prepare("SELECT COUNT(*) c FROM notifications WHERE user_id=? AND read=0").get(req.user.id).c;
+  res.json({ unread, items });
+});
+
+app.get("/api/notifications/unread-count", auth, (req, res) => {
+  res.json({ unread: db.prepare("SELECT COUNT(*) c FROM notifications WHERE user_id=? AND read=0").get(req.user.id).c });
+});
+
+app.post("/api/notifications/read", auth, (req, res) => {
+  const { ids, all } = req.body || {};
+  if (all) {
+    db.prepare("UPDATE notifications SET read=1 WHERE user_id=? AND read=0").run(req.user.id);
+  } else if (Array.isArray(ids) && ids.length) {
+    const qs = ids.map(() => "?").join(",");
+    db.prepare(`UPDATE notifications SET read=1 WHERE user_id=? AND id IN (${qs})`).run(req.user.id, ...ids.map(Number));
+  }
+  res.json({ ok: true });
+});
 
 app.post("/api/login", (req, res) => {
   const { email, password } = req.body || {};
@@ -339,7 +399,11 @@ app.put("/api/settings", auth, adminOnly, (req, res) => {
 app.get("/api/grade-scale", auth, (req, res) => res.json({ scale: GRADE_SCALE, levels: ACHIEVEMENT_LEVELS }));
 
 app.get("/api/users", auth, adminOnly, (req, res) => {
-  res.json(db.prepare("SELECT id,name,email,role FROM users WHERE role != 'student' ORDER BY name").all());
+  res.json(db.prepare(`SELECT u.id, u.name, u.email, u.role,
+    CASE WHEN u.role='guardian' THEN (
+      SELECT group_concat(s.name, ', ') FROM guardian_students g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=u.id
+    ) ELSE NULL END AS children
+    FROM users u WHERE u.role != 'student' ORDER BY u.name`).all());
 });
 app.post("/api/users", auth, adminOnly, (req, res) => {
   const { name, email, password, role } = req.body || {};
@@ -386,7 +450,12 @@ app.get("/api/students", auth, (req, res) => {
     classes.forEach(c => { params.push(c.grade, c.section); });
   }
   sql += " ORDER BY grade, section, roll, name";
-  res.json(db.prepare(sql).all(...params));
+  const rows = db.prepare(sql).all(...params);
+  const gStmt = db.prepare(`SELECT u.name, u.email FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id=? ORDER BY u.name`);
+  res.json(rows.map(r => {
+    const gs = gStmt.all(r.id);
+    return { ...r, linkedGuardians: gs.map(x => x.name).join(", "), linkedGuardianEmails: gs.map(x => x.email).join(", ") };
+  }));
 });
 app.get("/api/batches", auth, (req, res) => {
   const rows = db.prepare("SELECT batch, COUNT(*) c FROM students WHERE active=1 AND status='passed' AND batch != '' GROUP BY batch ORDER BY batch DESC").all();
@@ -454,7 +523,8 @@ app.get("/api/students/:id/profile", auth, (req, res) => {
   const cls = db.prepare("SELECT c.grade,c.section,u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?")
     .get(s.grade, s.section);
   const login = db.prepare("SELECT email FROM users WHERE role='student' AND student_id=?").get(s.id);
-  res.json({ student: s, reports, classInfo: cls || null, login: login ? { email: login.email } : null });
+  const linkedGuardians = db.prepare(`SELECT u.name, u.email FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id=? ORDER BY u.name`).all(s.id);
+  res.json({ student: s, reports, classInfo: cls || null, login: login ? { email: login.email } : null, linkedGuardians });
 });
 
 app.put("/api/students/:id/login", auth, gradeTeacherOrAdmin, (req, res) => {
@@ -486,6 +556,33 @@ app.delete("/api/students/:id/login", auth, gradeTeacherOrAdmin, (req, res) => {
   }
   db.prepare("DELETE FROM users WHERE role='student' AND student_id=?").run(s.id);
   res.json({ ok: true });
+});
+
+app.put("/api/me", auth, (req, res) => {
+  if (["student", "guardian"].includes(req.user.role)) return res.status(403).json({ error: "Ask your teacher or the school to update your account" });
+  const { name, email } = req.body || {};
+  if (!name || !email) return res.status(400).json({ error: "Name and email required" });
+  const em = String(email).trim().toLowerCase();
+  const clash = db.prepare("SELECT id FROM users WHERE email=? AND id<>?").get(em, req.user.id);
+  if (clash) return res.status(400).json({ error: "That email is already used by another account" });
+  db.prepare("UPDATE users SET name=?, email=? WHERE id=?").run(String(name).trim(), em, req.user.id);
+  res.json({ ok: true });
+});
+
+app.get("/api/students/:id/eca", auth, (req, res) => {
+  if (!["admin", "grade_teacher", "subject_teacher"].includes(req.user.role)) return res.status(403).json({ error: "Not allowed" });
+  const sid = Number(req.params.id);
+  const st = db.prepare("SELECT * FROM students WHERE id=?").get(sid);
+  if (!st) return res.status(404).json({ error: "Not found" });
+  if (req.user.role === "grade_teacher" && !isGradeTeacherOf(req.user.id, st.grade, st.section)) return res.status(403).json({ error: "Not your class" });
+  if (req.user.role === "subject_teacher") {
+    const teaches = subjectsForTeacher(req.user.id).some(x => x.grade === st.grade && (x.section || "") === (st.section || ""));
+    if (!teaches) return res.status(403).json({ error: "Not your class" });
+  }
+  const rows = db.prepare(`SELECT e.grade_val, e.remarks, a.name,
+      (SELECT group_concat(u.name, ', ') FROM eca_instructors i JOIN users u ON u.id=i.user_id WHERE i.activity_id=a.id) AS instructors
+    FROM eca_enrollment e JOIN eca_activities a ON a.id=e.activity_id WHERE e.student_id=? ORDER BY a.name`).all(sid);
+  res.json(rows);
 });
 
 app.get("/api/students/:id/guardians", auth, gradeTeacherOrAdmin, (req, res) => {
@@ -719,11 +816,17 @@ app.get("/api/teachers", auth, (req, res) => {
     byUser[r.user_id] = byUser[r.user_id] || {};
     (byUser[r.user_id][k] = byUser[r.user_id][k] || { grade: r.grade, section: r.section, subjects: [] }).subjects.push(r.subject);
   }
-  res.json(users.map(r => ({
+  let out = users.map(r => ({
     id: r.id, name: r.name, email: r.email, role: r.role,
     gradeClasses: r.gt_classes ? r.gt_classes.split("::").map(x => { const [g, s] = x.split("|"); return { grade: Number(g), section: s }; }) : [],
     teaching: byUser[r.id] ? Object.values(byUser[r.id]) : []
-  })));
+  }));
+  if (req.user.role === "grade_teacher") {
+    const mine = new Set(classesForTeacher(req.user.id).map(c => c.grade + "|" + (c.section || "")));
+    out = out.map(t => ({ ...t, teaching: t.teaching.filter(x => mine.has(x.grade + "|" + (x.section || ""))) }))
+      .filter(t => t.id === req.user.id || t.teaching.length);
+  }
+  res.json(out);
 });
 
 app.get("/api/teachers/:id/profile", auth, (req, res) => {
@@ -731,7 +834,12 @@ app.get("/api/teachers/:id/profile", auth, (req, res) => {
   const u = db.prepare("SELECT id,name,email,role FROM users WHERE id=? AND role IN ('grade_teacher','subject_teacher')").get(Number(req.params.id));
   if (!u) return res.status(404).json({ error: "Teacher not found" });
   const gradeClasses = db.prepare("SELECT grade,section FROM classes WHERE grade_teacher_id=? ORDER BY grade,section").all(u.id);
-  const rows = db.prepare("SELECT grade,section,subject FROM teacher_subjects WHERE user_id=? ORDER BY grade,section,subject").all(u.id);
+  let rows = db.prepare("SELECT grade,section,subject FROM teacher_subjects WHERE user_id=? ORDER BY grade,section,subject").all(u.id);
+  if (req.user.role === "grade_teacher" && u.id !== req.user.id) {
+    const mine = new Set(classesForTeacher(req.user.id).map(c => c.grade + "|" + (c.section || "")));
+    rows = rows.filter(r => mine.has(r.grade + "|" + (r.section || "")));
+    if (!rows.length) return res.status(403).json({ error: "Not a teacher of your class" });
+  }
   const byClass = {};
   for (const r of rows) {
     const k = r.grade + "|" + r.section;
@@ -806,17 +914,85 @@ app.get("/api/reports/class/:grade/:term", auth, (req, res) => {
   if (req.user.role === "grade_teacher" && !isGradeTeacherOf(req.user.id, grade, section)) {
     return res.status(403).json({ error: "Not your class" });
   }
+  let stAllowed = null;
+  if (req.user.role === "subject_teacher") {
+    stAllowed = new Set(subjectsForTeacher(req.user.id)
+      .filter(x => x.grade === grade && (x.section || "") === section)
+      .map(x => x.subject));
+    if (!stAllowed.size) return res.status(403).json({ error: "You are not assigned to this class" });
+  }
   let sql = "SELECT s.*, r.data AS report FROM students s LEFT JOIN reports r ON r.student_id=s.id AND r.term=? WHERE s.active=1 AND s.grade=?";
   const params = [req.params.term, grade];
   if (section) { sql += " AND s.section=?"; params.push(section); }
   sql += " ORDER BY s.roll, s.name";
-  const rows = db.prepare(sql).all(...params).map(r => ({ ...r, report: r.report ? JSON.parse(r.report) : null }));
+  const rows = db.prepare(sql).all(...params).map(r => {
+    let rep = r.report ? JSON.parse(r.report) : null;
+    if (rep && stAllowed) {
+      const marks = {};
+      for (const k of Object.keys(rep.marks || {})) if (stAllowed.has(k)) marks[k] = rep.marks[k];
+      rep = { marks, attendance: rep.attendance };
+    }
+    return { ...r, report: rep };
+  });
   res.json(rows);
 });
 
-app.post("/api/students/promote", auth, adminOnly, (req, res) => {
+app.put("/api/marks/class/:grade/:term", auth, (req, res) => {
+  if (!["admin", "grade_teacher", "subject_teacher"].includes(req.user.role)) return res.status(403).json({ error: "Not allowed" });
+  const grade = Number(req.params.grade);
+  const term = req.params.term;
+  const section = String((req.body && req.body.section) || "").toUpperCase();
+  const rowsIn = (req.body && req.body.rows) || [];
+  if (!Array.isArray(rowsIn) || !rowsIn.length) return res.status(400).json({ error: "Nothing to save" });
+  if (req.user.role === "grade_teacher" && !isGradeTeacherOf(req.user.id, grade, section)) {
+    return res.status(403).json({ error: "Not your class" });
+  }
+  let allowed = null;
+  if (req.user.role === "subject_teacher") {
+    allowed = new Set(subjectsForTeacher(req.user.id)
+      .filter(x => x.grade === grade && (x.section || "") === section)
+      .map(x => x.subject));
+    if (!allowed.size) return res.status(403).json({ error: "You are not assigned to this class" });
+  }
+  const now = new Date().toISOString();
+  const getStudent = db.prepare("SELECT * FROM students WHERE id=?");
+  const getRep = db.prepare("SELECT data FROM reports WHERE student_id=? AND term=?");
+  const upsert = db.prepare(`INSERT INTO reports(student_id,term,data,updated_at) VALUES(?,?,?,?)
+    ON CONFLICT(student_id,term) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at`);
+  let saved = 0;
+  db.exec("BEGIN");
+  try {
+    for (const row of rowsIn) {
+      const student = getStudent.get(Number(row.studentId));
+      if (!student || student.grade !== grade || (student.section || "") !== section) continue;
+      const existing = getRep.get(student.id, term);
+      const base = existing ? JSON.parse(existing.data) : {};
+      base.marks = base.marks || {};
+      for (const subj of Object.keys(row.marks || {})) {
+        if (allowed && !allowed.has(subj)) continue;
+        const cur = base.marks[subj] || {};
+        base.marks[subj] = { ...cur, ...row.marks[subj] };
+      }
+      upsert.run(student.id, term, JSON.stringify(base), now);
+      saved++;
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  res.json({ ok: true, saved });
+});
+
+app.post("/api/students/promote", auth, gradeTeacherOrAdmin, (req, res) => {
   const { ids, toGrade, toSection } = req.body || {};
   if (!Array.isArray(ids) || !ids.length) return res.status(400).json({ error: "No students selected" });
+  if (req.user.role === "grade_teacher") {
+    for (const id of ids) {
+      const st = db.prepare("SELECT grade,section FROM students WHERE id=?").get(Number(id));
+      if (!st || !isGradeTeacherOf(req.user.id, st.grade, st.section)) return res.status(403).json({ error: "You can only promote students of your own class" });
+    }
+  }
   const up = db.prepare("UPDATE students SET grade=?, section=? WHERE id=?");
   let n = 0;
   for (const id of ids) {
@@ -968,10 +1144,24 @@ app.put("/api/attendance/:grade/:section/:date", auth, gradeTeacherOrAdmin, (req
   const up = db.prepare(`INSERT INTO attendance(student_id,date,status) VALUES(?,?,?)
     ON CONFLICT(student_id,date) DO UPDATE SET status=excluded.status`);
   const del = db.prepare("DELETE FROM attendance WHERE student_id=? AND date=?");
+  const prev = db.prepare("SELECT status FROM attendance WHERE student_id=? AND date=?");
+  const sname = db.prepare("SELECT name FROM students WHERE id=?");
   let saved = 0;
   for (const sid of Object.keys(marks)) {
     const st = marks[sid];
-    if (st === "present" || st === "absent" || st === "late") { up.run(Number(sid), date, st); saved++; }
+    const before = prev.get(Number(sid), date);
+    if (st === "present" || st === "absent" || st === "late") {
+      up.run(Number(sid), date, st); saved++;
+      if ((st === "absent" || st === "late") && (!before || before.status !== st)) {
+        try {
+          const gs = db.prepare("SELECT guardian_id FROM guardian_students WHERE student_id=?").all(Number(sid)).map(x => x.guardian_id);
+          if (gs.length) {
+            const nm = (sname.get(Number(sid)) || {}).name || "Your child";
+            notifyUsers(gs, "attendance", `${nm} was marked ${st} today`, `Date: ${date}`, "#/gatt");
+          }
+        } catch {}
+      }
+    }
     else del.run(Number(sid), date);
   }
   db.prepare("INSERT INTO school_days(date,grade,section) VALUES(?,?,?) ON CONFLICT(date) DO NOTHING").run(date, grade, section);
@@ -1028,7 +1218,7 @@ app.get("/api/eca/activities", auth, (req, res) => {
   let acts;
   if (req.user.role === "eca_instructor") {
     acts = db.prepare(`SELECT a.* FROM eca_activities a JOIN eca_instructors i ON i.activity_id=a.id WHERE i.user_id=? ORDER BY a.name`).all(req.user.id);
-  } else if (canManageEca(req.user)) {
+  } else if (canManageEca(req.user) || req.user.role === "grade_teacher") {
     acts = db.prepare("SELECT * FROM eca_activities ORDER BY name").all();
   } else {
     return res.status(403).json({ error: "Not allowed" });
@@ -1058,12 +1248,17 @@ app.delete("/api/eca/activities/:id", auth, ecaManageOnly, (req, res) => {
 
 app.get("/api/eca/activities/:id", auth, (req, res) => {
   const id = Number(req.params.id);
-  if (!canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
+  const isGT = req.user.role === "grade_teacher";
+  if (!isGT && !canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const act = db.prepare("SELECT * FROM eca_activities WHERE id=?").get(id);
   if (!act) return res.status(404).json({ error: "Activity not found" });
   const instructors = db.prepare(`SELECT u.id,u.name,u.email FROM eca_instructors i JOIN users u ON u.id=i.user_id WHERE i.activity_id=?`).all(id);
-  const students = db.prepare(`SELECT e.id AS enroll_id, e.grade_val, e.remarks, s.id, s.name, s.grade, s.section, s.roll
+  let students = db.prepare(`SELECT e.id AS enroll_id, e.grade_val, e.remarks, s.id, s.name, s.grade, s.section, s.roll
     FROM eca_enrollment e JOIN students s ON s.id=e.student_id WHERE e.activity_id=? AND s.active=1 ORDER BY s.grade, s.section, s.roll, s.name`).all(id);
+  if (isGT) {
+    const mine = new Set(classesForTeacher(req.user.id).map(c => c.grade + "|" + (c.section || "")));
+    students = students.filter(st => mine.has(st.grade + "|" + (st.section || "")));
+  }
   res.json({ activity: act, instructors, students, canManage: canManageEca(req.user) });
 });
 
@@ -1077,7 +1272,12 @@ app.get("/api/eca/students", auth, (req, res) => {
   const params = [];
   if (grade) { sql += " AND grade=?"; params.push(Number(grade)); }
   sql += " ORDER BY grade, section, roll, name";
-  res.json(db.prepare(sql).all(...params));
+  const rows = db.prepare(sql).all(...params);
+  const gStmt = db.prepare(`SELECT u.name, u.email FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id=? ORDER BY u.name`);
+  res.json(rows.map(r => {
+    const gs = gStmt.all(r.id);
+    return { ...r, linkedGuardians: gs.map(x => x.name).join(", "), linkedGuardianEmails: gs.map(x => x.email).join(", ") };
+  }));
 });
 
 app.post("/api/eca/activities/:id/instructors", auth, ecaManageOnly, (req, res) => {
@@ -1243,6 +1443,12 @@ app.post("/api/homework", auth, (req, res) => {
   }
   const r = db.prepare("INSERT INTO homework(grade,section,subject,title,details,due_date,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)").run(
     Number(grade), (section || "").trim().toUpperCase(), (subject || "").trim(), title.trim(), (details || "").trim(), (due_date || "").trim(), req.user.id, new Date().toISOString());
+  try {
+    const aud = audienceForStudents(studentsOf(Number(grade), (section || "").trim()));
+    notifyUsers(aud, "homework",
+      `Homework: ${title.trim()}${subject ? " · " + String(subject).trim() : ""}`,
+      `Grade ${grade}${section ? " – " + String(section).trim().toUpperCase() : ""}${due_date ? " · due " + due_date : ""}`, "#/homework");
+  } catch {}
   res.json({ id: Number(r.lastInsertRowid) });
 });
 app.delete("/api/homework/:id", auth, (req, res) => {
@@ -1289,6 +1495,17 @@ app.post("/api/notices", auth, (req, res) => {
   if (!title) return res.status(400).json({ error: "Title required" });
   const r = db.prepare("INSERT INTO notices(title,body,grade,pinned,created_by,created_at) VALUES(?,?,?,?,?,?)").run(
     title.trim(), (body || "").trim(), grade ? Number(grade) : null, pinned ? 1 : 0, req.user.id, new Date().toISOString());
+  try {
+    let audience;
+    if (grade) {
+      audience = audienceForStudents(studentsOf(Number(grade), ""));
+      audience = audience.concat(db.prepare("SELECT DISTINCT grade_teacher_id AS id FROM classes WHERE grade=? AND grade_teacher_id IS NOT NULL").all(Number(grade)).map(x => x.id));
+    } else {
+      audience = db.prepare("SELECT id FROM users").all().map(x => x.id);
+    }
+    notifyUsers(audience.filter(id => id !== req.user.id), "notice",
+      (grade ? `Grade ${grade} notice: ` : "Notice: ") + title.trim(), (body || "").trim().slice(0, 120), "#/notices");
+  } catch {}
   res.json({ id: Number(r.lastInsertRowid) });
 });
 app.delete("/api/notices/:id", auth, (req, res) => {
