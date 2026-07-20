@@ -42,6 +42,8 @@ class MainActivity : AppCompatActivity() {
         }
         val origin = prefs().getString("origin", null)
         if (origin.isNullOrBlank()) showSetup(null) else loadWeb(origin)
+        AlertService.start(this)
+        requestBatteryException()
         val work = PeriodicWorkRequestBuilder<NotifWorker>(15, TimeUnit.MINUTES).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "jd-notify", ExistingPeriodicWorkPolicy.KEEP, work)
@@ -152,6 +154,18 @@ class MainActivity : AppCompatActivity() {
                 if (v != null && v.canGoBack()) v.goBack() else finish()
             }
         })
+    }
+
+    private fun requestBatteryException() {
+        if (Build.VERSION.SDK_INT < 23) return
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                val i = android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                i.data = android.net.Uri.parse("package:$packageName")
+                startActivity(i)
+            }
+        } catch (e: Exception) {}
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

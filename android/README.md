@@ -36,3 +36,18 @@ Notes
 - Notifications need the permission prompt accepted on Android 13+.
 - iPhones cannot get closed-app notifications from a local-WiFi web app;
   that requires HTTPS hosting (web push) or a native iOS app.
+
+v2.2 - Instant alerts with the phone closed
+-------------------------------------------
+A small foreground service now keeps watching the school server about
+once a minute, so alerts arrive within ~1 minute even when the screen is
+off or the app is swiped away. Android requires it to show one silent,
+minimized "Watching for school alerts" notification; that is normal.
+
+On first open the app asks to ignore battery optimization - tap Allow,
+or the phone will freeze the watcher when it sleeps. On Xiaomi / Oppo /
+Vivo / Realme phones also enable Autostart for JD Marksheets in the
+phone's settings. If alerts stop only when the screen has been off a
+long time, set WiFi to "keep on during sleep" in WiFi advanced settings.
+The 15-minute background job remains as a backup and restarts the
+watcher if the system ever kills it.
