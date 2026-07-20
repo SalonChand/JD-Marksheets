@@ -49,6 +49,7 @@ function fitShell() {
     document.documentElement.style.setProperty("--shellh", window.innerHeight + "px");
   } catch {}
 }
+try { if (TOKEN && window.AndroidBridge && AndroidBridge.setAuth) AndroidBridge.setAuth(TOKEN, location.origin); } catch {}
 window.addEventListener("resize", fitShell);
 window.addEventListener("orientationchange", () => setTimeout(fitShell, 300));
 if (window.visualViewport) window.visualViewport.addEventListener("resize", fitShell);
@@ -118,6 +119,7 @@ function logout() {
   TOKEN = "";
   USER = null;
   localStorage.removeItem("jd_token");
+  try { if (window.AndroidBridge && AndroidBridge.clearAuth) AndroidBridge.clearAuth(); } catch {}
   location.hash = "#/login";
   render();
 }
@@ -315,6 +317,7 @@ async function viewLogin() {
       TOKEN = r.token;
       USER = null;
       localStorage.setItem("jd_token", TOKEN);
+      try { if (window.AndroidBridge && AndroidBridge.setAuth) AndroidBridge.setAuth(TOKEN, location.origin); } catch {}
       location.hash = "#/dashboard";
     } catch (err) {
       $("#login-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
