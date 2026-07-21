@@ -174,7 +174,7 @@ function navLinks(active) {
     return link("dashboard", ICONS.home, "Home") + link("myresults", ICONS.print, "My Results") + link("homework", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("timetable", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices");
   }
   if (isGuardian()) {
-    return link("dashboard", ICONS.home, "Home") + link("gresults", ICONS.print, "Results") + link("gatt", ICONS.calendar, "Attendance") + link("ghw", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("gtt", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices");
+    return link("dashboard", ICONS.home, "Home") + link("gresults", ICONS.print, "Results") + link("gatt", ICONS.calendar, "Attendance") + link("gleave", ICONS.clip, "Leave") + link("ghw", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("gtt", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices");
   }
   if (isSubjectTeacher()) {
     return link("dashboard", ICONS.home, "Dashboard") + link("marks", ICONS.marks, "My Subjects") + link("homework", ICONS.clip, "Homework") + link("exams", ICONS.exam, "Exam Routine") + link("timetable", ICONS.grid, "Timetable") + link("notices", ICONS.bell, "Notices") + link("analytics", ICONS.chart, "Analytics");
@@ -186,6 +186,7 @@ function navLinks(active) {
     link("students", ICONS.students, "Students") +
     link("marks", ICONS.marks, "Marks Entry") +
     link("attendance", ICONS.calendar, "Attendance") +
+    link("leave", ICONS.clip, "Leave requests") +
     link("homework", ICONS.clip, "Homework") +
     link("exams", ICONS.exam, "Exam Routine") +
     link("timetable", ICONS.grid, "Timetable") +
@@ -2949,6 +2950,68 @@ async function viewCurriculum() {
   };
 }
 
+async function viewGuardianLeave() {
+  const kids = await api("/guardian/children").catch(() => []);
+  const list = await api("/leave").catch(() => []);
+  const today = new Date().toISOString().slice(0, 10);
+  const badge = st => st === "approved" ? '<span class="badge done">Approved</span>' : st === "declined" ? '<span class="badge" style="background:#f7e5e2;color:#a03427">Declined</span>' : '<span class="badge empty">Pending</span>';
+  $("#app").innerHTML = shell("gleave", `
+    <div class="page-head"><h1>Leave requests</h1></div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    <div id="lv-msg"></div>
+    <div class="card">
+      <h2>Request leave</h2>
+      ${kids.length ? `<div class="row">
+        <label class="field"><span>Child</span><select id="lv-child">${kids.map(k => `<option value="${k.id}">${esc(k.name)} — Grade ${k.grade}${k.section ? " " + esc(k.section) : ""}</option>`).join("")}</select></label>
+        <label class="field shrink" style="width:170px"><span>From</span><input type="date" id="lv-from" value="${today}" min="${today}"></label>
+        <label class="field shrink" style="width:170px"><span>To</span><input type="date" id="lv-to" value="${today}" min="${today}"></label>
+      </div>
+      <label class="field"><span>Reason</span><input type="text" id="lv-reason" placeholder="e.g. family function, medical"></label>
+      <div class="actions" style="margin-top:12px"><button class="btn gold" id="lv-send">Submit request</button></div>`
+      : `<p class="muted">No children linked to your account yet.</p>`}
+    </div>
+    <div class="card">
+      <h2>Your requests</h2>
+      ${list.length ? `<table class="list"><thead><tr><th>Child</th><th>Dates</th><th>Reason</th><th>Status</th></tr></thead><tbody>
+        ${list.map(l => `<tr><td>${esc(l.student_name || "")}</td><td>${l.from_date}${l.to_date !== l.from_date ? " → " + l.to_date : ""}</td><td>${esc(l.reason || "")}</td><td>${badge(l.status)}</td></tr>`).join("")}
+      </tbody></table>` : `<p class="muted">No requests yet.</p>`}
+    </div>`);
+  mountShell();
+  if ($("#lv-send")) $("#lv-send").onclick = async () => {
+    const body = { studentId: Number($("#lv-child").value), from: $("#lv-from").value, to: $("#lv-to").value, reason: $("#lv-reason").value.trim() };
+    if (!body.from || !body.to) { $("#lv-msg").innerHTML = `<div class="msg err">Choose the dates.</div>`; return; }
+    try { await api("/leave", { method: "POST", body }); render(); }
+    catch (err) { $("#lv-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+  };
+}
+
+async function viewLeave() {
+  const list = await api("/leave").catch(() => []);
+  const pending = list.filter(l => l.status === "pending");
+  const decided = list.filter(l => l.status !== "pending");
+  const badge = st => st === "approved" ? '<span class="badge done">Approved</span>' : st === "declined" ? '<span class="badge" style="background:#f7e5e2;color:#a03427">Declined</span>' : '<span class="badge empty">Pending</span>';
+  const rowsHtml = (rows, withActions) => rows.length ? `<table class="list"><thead><tr><th>Student</th><th>Class</th><th>Dates</th><th>Reason</th><th>Requested by</th>${withActions ? "<th></th>" : "<th>Status</th>"}</tr></thead><tbody>
+    ${rows.map(l => `<tr data-id="${l.id}"><td><b>${esc(l.student_name || "")}</b></td><td>Grade ${l.grade}${l.section ? " – " + esc(l.section) : ""}</td>
+      <td>${l.from_date}${l.to_date !== l.from_date ? " → " + l.to_date : ""}</td><td>${esc(l.reason || "")}</td><td>${esc(l.requested_by_name || "")}</td>
+      ${withActions ? `<td class="r nowrap"><button class="btn gold sm lv-ok">Approve</button> <button class="btn ghost sm lv-no">Decline</button></td>` : `<td>${badge(l.status)}</td>`}</tr>`).join("")}
+  </tbody></table>` : `<p class="muted">None.</p>`;
+  $("#app").innerHTML = shell("leave", `
+    <div class="page-head"><h1>Leave requests</h1></div>
+    <div class="stars">★ ★ ★ ★ ★ ★</div>
+    <div id="lv-msg"></div>
+    <div class="card"><h2>Pending ${pending.length ? `<span class="count">(${pending.length})</span>` : ""}</h2>${rowsHtml(pending, true)}</div>
+    <div class="card"><h2>Recent decisions</h2>${rowsHtml(decided.slice(0, 40), false)}</div>`);
+  mountShell();
+  const decide = async (id, decision) => {
+    try { await api(`/leave/${id}/decide`, { method: "POST", body: { decision } });
+      $("#lv-msg").innerHTML = `<div class="msg ok">Leave ${decision}. Guardian notified${decision === "approved" ? "; days marked as leave" : ""}.</div>`;
+      setTimeout(render, 600);
+    } catch (err) { $("#lv-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+  };
+  $$(".lv-ok").forEach(b => b.onclick = () => decide(Number(b.closest("tr").dataset.id), "approved"));
+  $$(".lv-no").forEach(b => b.onclick = () => decide(Number(b.closest("tr").dataset.id), "declined"));
+}
+
 async function viewInbox() {
   const data = await api("/notifications");
   const items = data.items || [];
@@ -3015,6 +3078,24 @@ async function viewSettings() {
       </form>
     </div>
     <div class="card">
+      <h2>SMS alerts to parents</h2>
+      <p class="muted" style="font-size:13px;margin:0 0 10px">Send absence and leave alerts as text messages to the phone number on each student's record — for parents who don't use the app. Uses the student "Contact" number.</p>
+      <form id="sms-form">
+        <label class="field"><span>Enable SMS</span>
+          <select name="sms_enabled"><option value="0" ${SETTINGS.sms_enabled !== "1" ? "selected" : ""}>Off</option><option value="1" ${SETTINGS.sms_enabled === "1" ? "selected" : ""}>On</option></select></label>
+        <div class="row">
+          <label class="field"><span>Provider</span>
+            <select name="sms_provider">${["sparrow","twilio","webhook"].map(p => `<option value="${p}" ${SETTINGS.sms_provider === p ? "selected" : ""}>${p === "sparrow" ? "Sparrow SMS (Nepal)" : p === "twilio" ? "Twilio" : "Custom webhook"}</option>`).join("")}</select></label>
+          <label class="field"><span>Country code</span><input type="text" name="sms_country_code" value="${esc(SETTINGS.sms_country_code || "977")}" placeholder="977"></label>
+        </div>
+        <div class="row">
+          <label class="field"><span>API token / key</span><input type="text" name="sms_token" value="${esc(SETTINGS.sms_token || "")}" placeholder="from your SMS provider"></label>
+          <label class="field"><span>Sender / From</span><input type="text" name="sms_from" value="${esc(SETTINGS.sms_from || "")}" placeholder="sender id or number"></label>
+        </div>
+        <button class="btn gold" type="submit">Save SMS settings</button>
+      </form>
+    </div>
+    <div class="card">
       <h2>Staff accounts</h2>
       ${(() => {
         const PILLS = [["", "All"], ["admin", "Administrators"], ["grade_teacher", "Grade Teachers"], ["subject_teacher", "Subject Teachers"], ["eca_incharge", "ECA Incharge"], ["eca_instructor", "ECA Instructors"], ["guardian", "Guardians"]];
@@ -3077,6 +3158,12 @@ async function viewSettings() {
     </div>`);
   mountShell();
   const msg = (html) => { $("#set-msg").innerHTML = html; window.scrollTo({ top: 0, behavior: "smooth" }); };
+  if ($("#sms-form")) $("#sms-form").onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target); const body = Object.fromEntries(f);
+    try { await api("/settings", { method: "PUT", body }); Object.assign(SETTINGS, body); msg(`<div class="msg ok">SMS settings saved.</div>`); }
+    catch (err) { msg(`<div class="msg err">${esc(err.message)}</div>`); }
+  };
   if ($("#me-form")) $("#me-form").onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -3305,7 +3392,9 @@ const ROUTES = {
   print: viewPrint,
   curriculum: viewCurriculum,
   settings: viewSettings,
-  inbox: viewInbox
+  inbox: viewInbox,
+  leave: viewLeave,
+  gleave: viewGuardianLeave
 };
 
 async function render() {
@@ -3329,7 +3418,7 @@ async function render() {
   if (isSubjectTeacher() && (adminRoutes.includes(route) || staffRoutes.includes(route) || route === "classes" || route === "teachers" || route === "add-student" || route === "attendance")) {
     location.hash = "#/dashboard"; return;
   }
-  if (isGuardian() && !["dashboard", "gresults", "gatt", "ghw", "gtt", "myprint", "exams", "exam", "notices", "inbox"].includes(route)) {
+  if (isGuardian() && !["dashboard", "gresults", "gatt", "ghw", "gtt", "myprint", "exams", "exam", "notices", "inbox", "gleave"].includes(route)) {
     location.hash = "#/dashboard"; return;
   }
   if (isStudent() && !["dashboard", "myresults", "myprint", "homework", "exams", "exam", "notices", "timetable", "inbox"].includes(route)) {

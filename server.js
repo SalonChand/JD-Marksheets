@@ -58,6 +58,19 @@ CREATE TABLE IF NOT EXISTS teacher_subjects (
   section TEXT NOT NULL DEFAULT '',
   subject TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS leave_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL,
+  from_date TEXT NOT NULL,
+  to_date TEXT NOT NULL,
+  reason TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  requested_by INTEGER NOT NULL,
+  reviewed_by INTEGER,
+  decided_at TEXT,
+  created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_leave_student ON leave_requests(student_id, status);
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
@@ -306,7 +319,7 @@ function auth(req, res, next) {
   if (user.role === "guardian") {
     const allowed = ["/api/me", "/api/settings", "/api/grade-scale", "/api/notices", "/api/exams"];
     const path = req.path;
-    const ok = allowed.includes(path) || path.startsWith("/api/guardian/") || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/") || path.startsWith("/api/notifications");
+    const ok = allowed.includes(path) || path.startsWith("/api/guardian/") || path.startsWith("/api/exams/") || path.startsWith("/api/curriculum/") || path.startsWith("/api/notifications") || path === "/api/leave";
     if (!ok) return res.status(403).json({ error: "Not allowed" });
   }
   next();
@@ -318,6 +331,55 @@ function adminOnly(req, res, next) {
 function gradeTeacherOrAdmin(req, res, next) {
   if (req.user.role !== "admin" && req.user.role !== "grade_teacher") return res.status(403).json({ error: "Grade teacher or admin only" });
   next();
+}
+
+function getSetting(k, def) {
+  const r = db.prepare("SELECT value FROM settings WHERE key=?").get(k);
+  return r ? r.value : def;
+}
+
+function normalizePhone(raw) {
+  if (!raw) return null;
+  let p = String(raw).replace(/[^0-9+]/g, "");
+  if (!p) return null;
+  const cc = getSetting("sms_country_code", "977");
+  if (p.startsWith("+")) return p;
+  if (p.startsWith("00")) return "+" + p.slice(2);
+  if (cc && p.length <= 10) return "+" + cc + p.replace(/^0+/, "");
+  return "+" + p;
+}
+
+function sendSms(toRaw, text) {
+  if (getSetting("sms_enabled", "") !== "1") return;
+  const to = normalizePhone(toRaw);
+  if (!to) return;
+  const provider = getSetting("sms_provider", "");
+  const token = getSetting("sms_token", "");
+  const from = getSetting("sms_from", "");
+  if (!token) return;
+  try {
+    if (provider === "sparrow") {
+      const body = new URLSearchParams({ token, from: from || "Demo", to: to.replace(/^\+/, ""), text }).toString();
+      fetch("https://api.sparrowsms.com/v2/sms/", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body })
+        .catch(() => {});
+    } else if (provider === "twilio") {
+      const sid = getSetting("sms_from_sid", "");
+      const auth = Buffer.from(sid + ":" + token).toString("base64");
+      const body = new URLSearchParams({ From: from, To: to, Body: text }).toString();
+      fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+        method: "POST", headers: { "Authorization": "Basic " + auth, "Content-Type": "application/x-www-form-urlencoded" }, body })
+        .catch(() => {});
+    } else {
+      const url = getSetting("sms_webhook", "");
+      if (url) fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to, text }) }).catch(() => {});
+    }
+  } catch (e) {}
+}
+
+function smsGuardiansOfStudent(studentId, text) {
+  const st = db.prepare("SELECT contact FROM students WHERE id=?").get(studentId);
+  const seen = new Set();
+  if (st && st.contact) { const p = normalizePhone(st.contact); if (p) { seen.add(p); sendSms(st.contact, text); } }
 }
 
 function notifyUsers(userIds, type, title, body, link) {
@@ -391,12 +453,103 @@ app.get("/api/settings", auth, (req, res) => {
   res.json(out);
 });
 app.put("/api/settings", auth, adminOnly, (req, res) => {
-  const allowed = ["school_name","school_address","school_phone","school_pobox","school_email","school_web","principal","current_term"];
+  const allowed = ["school_name","school_address","school_phone","school_pobox","school_email","school_web","principal","current_term","sms_enabled","sms_provider","sms_token","sms_from","sms_country_code"];
   for (const k of allowed) if (req.body[k] !== undefined) setSetting(k, req.body[k]);
   res.json({ ok: true });
 });
 
 app.get("/api/grade-scale", auth, (req, res) => res.json({ scale: GRADE_SCALE, levels: ACHIEVEMENT_LEVELS }));
+
+// ---- Leave requests ----
+function leaveRow(r) {
+  const st = db.prepare("SELECT name,grade,section FROM students WHERE id=?").get(r.student_id) || {};
+  const rb = db.prepare("SELECT name FROM users WHERE id=?").get(r.requested_by);
+  return { ...r, student_name: st.name, grade: st.grade, section: st.section, requested_by_name: rb ? rb.name : "" };
+}
+
+app.post("/api/leave", auth, (req, res) => {
+  const { studentId, from, to, reason } = req.body || {};
+  const sid = Number(studentId);
+  const st = db.prepare("SELECT * FROM students WHERE id=?").get(sid);
+  if (!st) return res.status(404).json({ error: "Student not found" });
+  // who may request: guardian of child, admin, or the class's grade teacher
+  const isG = req.user.role === "guardian" && guardianChildIds(req.user.id).includes(sid);
+  const isGT = req.user.role === "grade_teacher" && isGradeTeacherOf(req.user.id, st.grade, st.section);
+  if (!isG && !isGT && req.user.role !== "admin") return res.status(403).json({ error: "Not allowed for this student" });
+  if (!from || !to) return res.status(400).json({ error: "Choose the leave dates" });
+  if (to < from) return res.status(400).json({ error: "End date is before start date" });
+  const now = new Date().toISOString();
+  const r = db.prepare("INSERT INTO leave_requests(student_id,from_date,to_date,reason,status,requested_by,created_at) VALUES(?,?,?,?,'pending',?,?)")
+    .run(sid, from, to, (reason || "").trim(), req.user.id, now);
+  // notify the class's grade teacher(s)
+  try {
+    const gts = db.prepare("SELECT grade_teacher_id AS id FROM classes WHERE grade=? AND section=? AND grade_teacher_id IS NOT NULL").all(st.grade, st.section || "").map(x => x.id);
+    notifyUsers(gts, "leave", `Leave request: ${st.name}`, `${from}${to !== from ? " to " + to : ""}${reason ? " · " + reason : ""}`, "#/leave");
+  } catch {}
+  res.json({ id: Number(r.lastInsertRowid) });
+});
+
+app.get("/api/leave", auth, (req, res) => {
+  const role = req.user.role;
+  let rows;
+  if (role === "admin") {
+    rows = db.prepare("SELECT * FROM leave_requests ORDER BY (status='pending') DESC, id DESC LIMIT 200").all();
+  } else if (role === "grade_teacher") {
+    const cls = classesForTeacher(req.user.id);
+    if (!cls.length) return res.json([]);
+    const conds = cls.map(() => "(s.grade=? AND s.section=?)").join(" OR ");
+    const params = [];
+    cls.forEach(c => { params.push(c.grade, c.section || ""); });
+    rows = db.prepare(`SELECT lr.* FROM leave_requests lr JOIN students s ON s.id=lr.student_id WHERE ${conds} ORDER BY (lr.status='pending') DESC, lr.id DESC LIMIT 200`).all(...params);
+  } else if (role === "guardian") {
+    const ids = guardianChildIds(req.user.id);
+    if (!ids.length) return res.json([]);
+    const qs = ids.map(() => "?").join(",");
+    rows = db.prepare(`SELECT * FROM leave_requests WHERE student_id IN (${qs}) ORDER BY id DESC LIMIT 100`).all(...ids);
+  } else {
+    return res.status(403).json({ error: "Not allowed" });
+  }
+  res.json(rows.map(leaveRow));
+});
+
+app.post("/api/leave/:id/decide", auth, gradeTeacherOrAdmin, (req, res) => {
+  const id = Number(req.params.id);
+  const decision = (req.body && req.body.decision) || "";
+  if (!["approved", "declined"].includes(decision)) return res.status(400).json({ error: "Bad decision" });
+  const lr = db.prepare("SELECT * FROM leave_requests WHERE id=?").get(id);
+  if (!lr) return res.status(404).json({ error: "Not found" });
+  const st = db.prepare("SELECT * FROM students WHERE id=?").get(lr.student_id);
+  if (!st) return res.status(404).json({ error: "Student gone" });
+  if (req.user.role === "grade_teacher" && !isGradeTeacherOf(req.user.id, st.grade, st.section)) return res.status(403).json({ error: "Not your class" });
+  const now = new Date().toISOString();
+  db.prepare("UPDATE leave_requests SET status=?, reviewed_by=?, decided_at=? WHERE id=?").run(decision, req.user.id, now, id);
+  // approved -> mark those days 'leave' in attendance (only within a sane range)
+  let marked = 0;
+  if (decision === "approved") {
+    const up = db.prepare(`INSERT INTO attendance(student_id,date,status) VALUES(?,?, 'leave')
+      ON CONFLICT(student_id,date) DO UPDATE SET status='leave'`);
+    let d = new Date(lr.from_date + "T00:00:00");
+    const end = new Date(lr.to_date + "T00:00:00");
+    let guard = 0;
+    while (d <= end && guard < 90) {
+      const iso = d.toISOString().slice(0, 10);
+      up.run(st.id, iso); marked++;
+      d.setDate(d.getDate() + 1); guard++;
+    }
+  }
+  // notify + SMS the guardians of the child
+  try {
+    const gu = db.prepare("SELECT guardian_id AS id FROM guardian_students WHERE student_id=?").all(st.id).map(x => x.id);
+    const msg = decision === "approved"
+      ? `Leave approved for ${st.name}: ${lr.from_date}${lr.to_date !== lr.from_date ? " to " + lr.to_date : ""}`
+      : `Leave request for ${st.name} was declined`;
+    notifyUsers(gu, "leave", decision === "approved" ? "Leave approved" : "Leave declined", msg, "#/gleave");
+    smsGuardiansOfStudent(st.id, `${getSetting("school_name","School")}: ${msg}`);
+  } catch {}
+  res.json({ ok: true, marked });
+});
+
+app.get("/api/grade-scale-noop", auth, (req, res) => res.json({}));
 
 app.get("/api/users", auth, adminOnly, (req, res) => {
   res.json(db.prepare(`SELECT u.id, u.name, u.email, u.role,
@@ -1158,6 +1311,7 @@ app.put("/api/attendance/:grade/:section/:date", auth, gradeTeacherOrAdmin, (req
           if (gs.length) {
             const nm = (sname.get(Number(sid)) || {}).name || "Your child";
             notifyUsers(gs, "attendance", `${nm} was marked ${st} today`, `Date: ${date}`, "#/gatt");
+            smsGuardiansOfStudent(Number(sid), `${getSetting("school_name","School")}: ${nm} was marked ${st} on ${date}.`);
           }
         } catch {}
       }
