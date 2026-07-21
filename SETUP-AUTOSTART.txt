@@ -1,0 +1,40 @@
+JD Marksheets - run automatically when the laptop turns on
+==========================================================
+
+Do this once. After that the server is always running in the background
+(no black window, no terminal) and starts by itself every time the laptop
+boots - even before anyone logs in.
+
+STEP 1
+  Right-click  install-service.bat  and choose  "Run as administrator".
+  (It needs admin rights once to register the auto-start service.)
+
+STEP 2
+  The first run downloads a small helper (needs internet, one time).
+  When it finishes it prints:
+     JD Marksheets is now running in the background.
+  You can close the window.
+
+That's it. Open http://localhost:4100 to check - it should load without
+you starting anything.
+
+Everyday use
+  - Nothing to do. Turn the laptop on, the server is already up.
+  - Phones on the same WiFi connect using the laptop's IP address
+    (run  ipconfig  to see it, e.g. 192.168.1.5:4100).
+
+To update the app later
+  1. Stop the service:  open Services (press Win+R, type services.msc),
+     find "JD Marksheets", right-click > Stop.
+     (Or just run uninstall-service.bat as administrator.)
+  2. Replace the app files with the new version.
+  3. Start it again (Services > Start) or re-run install-service.bat.
+
+To turn OFF auto-start
+  Right-click  uninstall-service.bat  and  "Run as administrator".
+
+Notes
+  - The database stays in the data\ folder and is untouched by install
+    or uninstall.
+  - If Windows Firewall asks, allow access so phones can connect.
+  - Keep this whole folder where it is; the service points at this path.
