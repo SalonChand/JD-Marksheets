@@ -1938,7 +1938,7 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "Server error" });
 });
 
-app.listen(PORT, "0.0.0.0", () => {
+const server = app.listen(PORT, "0.0.0.0", () => {
   const os = require("os");
   const nets = os.networkInterfaces();
   const addrs = [];
@@ -1986,3 +1986,14 @@ app.listen(PORT, "0.0.0.0", () => {
   }
   console.log("");
 });
+
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    console.error("Port " + PORT + " is already in use. Another copy of the server is probably running. Exiting.");
+    process.exit(0);
+  } else {
+    console.error("Server error:", err);
+    process.exit(1);
+  }
+});
+
