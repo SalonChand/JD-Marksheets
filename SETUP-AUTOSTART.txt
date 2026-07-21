@@ -1,40 +1,38 @@
 JD Marksheets - run automatically when the laptop turns on
 ==========================================================
 
-Do this once. After that the server is always running in the background
-(no black window, no terminal) and starts by itself every time the laptop
-boots - even before anyone logs in.
+This uses a built-in Windows Scheduled Task. Nothing to download.
+The server starts at boot, before login, with no window on screen.
 
-STEP 1
-  Right-click  install-service.bat  and choose  "Run as administrator".
-  (It needs admin rights once to register the auto-start service.)
+INSTALL (once)
+  Right-click  install-service.bat  ->  "Run as administrator".
+  It will print [OK] lines and finish with:
+     Running. Open http://localhost:4100
+  Close the window. That's it.
 
-STEP 2
-  The first run downloads a small helper (needs internet, one time).
-  When it finishes it prints:
-     JD Marksheets is now running in the background.
-  You can close the window.
+EVERYDAY
+  Turn the laptop on - the server is already running in the background.
+  Phones on the same WiFi use the laptop's address (e.g. 192.168.0.102:4100),
+  or Salon.local:4100 which stays the same.
 
-That's it. Open http://localhost:4100 to check - it should load without
-you starting anything.
+SEE THE ADDRESS ANY TIME
+  The background server shows no window, so to find the WiFi address run:
+     ipconfig
+  and read the IPv4 Address, then add :4100  (example 192.168.0.102:4100).
 
-Everyday use
-  - Nothing to do. Turn the laptop on, the server is already up.
-  - Phones on the same WiFi connect using the laptop's IP address
-    (run  ipconfig  to see it, e.g. 192.168.1.5:4100).
-
-To update the app later
-  1. Stop the service:  open Services (press Win+R, type services.msc),
-     find "JD Marksheets", right-click > Stop.
-     (Or just run uninstall-service.bat as administrator.)
+UPDATE THE APP LATER
+  1. Run uninstall-service.bat as administrator  (stops + removes auto-start).
   2. Replace the app files with the new version.
-  3. Start it again (Services > Start) or re-run install-service.bat.
+  3. Run install-service.bat as administrator again.
+  Your data\ database is never touched.
 
-To turn OFF auto-start
-  Right-click  uninstall-service.bat  and  "Run as administrator".
+TURN OFF AUTO-START
+  Run uninstall-service.bat as administrator.
 
-Notes
-  - The database stays in the data\ folder and is untouched by install
-    or uninstall.
-  - If Windows Firewall asks, allow access so phones can connect.
-  - Keep this whole folder where it is; the service points at this path.
+CHECK / CONTROL MANUALLY
+  Press Win+R, type  taskschd.msc  -> Task Scheduler Library ->
+  "JD Marksheets". You can Run, End, or Disable it there.
+
+IF A PHONE CANNOT CONNECT
+  Allow the app through Windows Firewall (allow Node.js on private networks),
+  and make sure the phone is on the same WiFi as the laptop.
