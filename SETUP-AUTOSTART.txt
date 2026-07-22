@@ -29,6 +29,12 @@ UPDATE THE APP LATER
 TURN OFF AUTO-START
   Run uninstall-service.bat as administrator.
 
+NO WINDOW ON SCREEN
+  The server runs completely hidden. To see its messages open
+  server-log.txt in this folder.
+  Start it now without rebooting:  double-click start-hidden.bat
+  Stop it:                         double-click stop-server.bat
+
 CHECK / CONTROL MANUALLY
   Press Win+R, type  taskschd.msc  -> Task Scheduler Library ->
   "JD Marksheets". You can Run, End, or Disable it there.
