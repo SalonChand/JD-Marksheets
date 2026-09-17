@@ -1,17 +1,30 @@
+# Render backend service for JD Marksheets (API + optional same-origin frontend).
+# Create the service from this repo; set the env vars below in the Render dashboard
+# (mark the DB ones as secret). Point them at your Aiven MySQL service.
 services:
   - type: web
-    name: jd-marksheets
+    name: jd-marksheets-api
     runtime: node
-    plan: starter
+    plan: free
     buildCommand: npm install
     startCommand: node server.js
-    healthCheckPath: /
-    disk:
-      name: jd-data
-      mountPath: /var/data
-      sizeGB: 1
+    healthCheckPath: /api/grade-scale
     envVars:
-      - key: DATA_DIR
-        value: /var/data
       - key: NODE_VERSION
-        value: "24"
+        value: 22.11.0
+      - key: PORT
+        value: 10000
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_SSL
+        value: "1"
+      - key: CORS_ORIGIN
+        sync: false

@@ -96,8 +96,9 @@ const isGuardian = () => USER && USER.role === "guardian";
 const canManageClass = () => isAdmin() || isGradeTeacher();
 const canManageEca = () => isAdmin() || isEcaIncharge();
 
+const API_BASE = (typeof window !== "undefined" && window.JD_API_BASE) ? window.JD_API_BASE.replace(/\/$/, "") : "";
 async function api(path, opts = {}) {
-  const res = await fetch("/api" + path, {
+  const res = await fetch(API_BASE + "/api" + path, {
     ...opts,
     headers: {
       "Content-Type": "application/json",
