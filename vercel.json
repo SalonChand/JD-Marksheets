@@ -4,6 +4,9 @@
   "outputDirectory": "public",
   "framework": null,
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://jd-marksheets-api.onrender.com/api/$1" }
+    {
+      "source": "/api/(.*)",
+      "destination": "https://jd-marksheets-api.onrender.com/api/$1"
+    }
   ]
 }
