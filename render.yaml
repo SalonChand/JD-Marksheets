@@ -15,15 +15,15 @@ services:
       - key: PORT
         value: 10000
       - key: DB_HOST
-        sync: false
+        value: mysql-3c17f625-sodarisalon26-e295.l.aivencloud.com
       - key: DB_PORT
-        sync: false
+        value: "14213"
       - key: DB_USER
-        sync: false
+        value: avnadmin
       - key: DB_PASSWORD
         sync: false
       - key: DB_NAME
-        sync: false
+        value: jdmarksheets
       - key: DB_SSL
         value: "1"
       - key: CORS_ORIGIN
