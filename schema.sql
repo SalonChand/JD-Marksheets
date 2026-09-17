@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS notices (
   created_at VARCHAR(40)
 );
 CREATE TABLE IF NOT EXISTS guardian_students (
+  id INT AUTO_INCREMENT PRIMARY KEY,
   guardian_id INT NOT NULL,
   student_id INT NOT NULL,
   UNIQUE KEY uq_guardian (guardian_id, student_id)
