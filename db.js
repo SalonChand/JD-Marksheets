@@ -14,9 +14,12 @@ const cfg = {
   charset: "utf8mb4",
   namedPlaceholders: false,
 };
-// Aiven requires TLS. Enable when DB_SSL is set (or a CA is provided).
+// Aiven requires TLS. With a CA cert (DB_CA) we verify strictly; without one
+// we still use TLS but don't reject Aiven's self-signed chain.
 if (process.env.DB_SSL === "1" || process.env.DB_CA) {
-  cfg.ssl = process.env.DB_CA ? { ca: process.env.DB_CA } : { rejectUnauthorized: true };
+  cfg.ssl = process.env.DB_CA
+    ? { ca: process.env.DB_CA, rejectUnauthorized: true }
+    : { rejectUnauthorized: false };
 }
 
 let pool = mysql.createPool(cfg);
