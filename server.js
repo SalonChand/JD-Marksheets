@@ -134,6 +134,9 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: "2mb" }));
+
+// Public health check for Render (no auth) — returns 200 as soon as the app is up.
+app.get("/api/health", (req, res) => res.json({ ok: true }));
 app.use(express.static(path.join(__dirname, "public")));
 app.use("/.well-known", express.static(path.join(__dirname, "public", ".well-known"), { dotfiles: "allow" }));
 
