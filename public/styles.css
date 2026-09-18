@@ -966,3 +966,38 @@ td.nowrap { white-space: nowrap; }
 .inbox-item .ibody .muted { font-size: 12.5px; }
 .inbox-item .when { margin-left: auto; flex: 0 0 auto; font-size: 12px; color: var(--muted); margin-top: 3px; }
 @media (min-width: 861px) { #bell-btn { display: none; } }
+
+/* ===== Loading states ===== */
+.spinner {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  margin-right: 8px;
+  border: 2px solid rgba(255,255,255,0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: jd-spin 0.7s linear infinite;
+  vertical-align: -2px;
+}
+.btn.loading { opacity: 0.85; cursor: wait; }
+@keyframes jd-spin { to { transform: rotate(360deg); } }
+
+/* neutral (non-error) message box, e.g. "waking up server" */
+#login-msg .msg:not(.err) {
+  background: #fff7e6;
+  color: #7a5a12;
+  border: 1px solid #e6cf94;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13px;
+  margin-bottom: 10px;
+}
+
+/* top loading bar for page/data loads */
+#route-loading {
+  position: fixed; top: 0; left: 0; height: 3px; width: 0;
+  background: var(--gold, #d4a229); z-index: 9999;
+  transition: width 0.3s ease; box-shadow: 0 0 8px rgba(212,162,41,0.6);
+}
+#route-loading.active { width: 90%; transition: width 8s cubic-bezier(0.1,0.7,0.1,1); }
+#route-loading.done { width: 100%; transition: width 0.2s ease; opacity: 0; }

@@ -307,21 +307,34 @@ async function viewLogin() {
       <form id="login-form">
         <label class="field"><span>Email</span><input type="email" name="email" required autocomplete="username"></label>
         <label class="field"><span>Password</span><input type="password" name="password" required autocomplete="current-password"></label>
-        <button class="btn gold" type="submit">Sign in</button>
+        <button class="btn gold" id="login-btn" type="submit"><span class="btn-label">Sign in</span></button>
       </form>
     </div>
   </div>`;
   $("#login-form").onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target);
+    const btn = $("#login-btn");
+    $("#login-msg").innerHTML = "";
+    btn.disabled = true;
+    btn.classList.add("loading");
+    btn.innerHTML = '<span class="spinner"></span><span class="btn-label">Signing in…</span>';
+    const slow = setTimeout(() => {
+      $("#login-msg").innerHTML = `<div class="msg">Waking up the server, this can take up to a minute on the first sign-in of the day…</div>`;
+    }, 4000);
     try {
       const r = await api("/login", { method: "POST", body: { email: f.get("email"), password: f.get("password") } });
+      clearTimeout(slow);
       TOKEN = r.token;
       USER = null;
       localStorage.setItem("jd_token", TOKEN);
       try { if (window.AndroidBridge && AndroidBridge.setAuth) AndroidBridge.setAuth(TOKEN, location.origin); } catch {}
       location.hash = "#/dashboard";
     } catch (err) {
+      clearTimeout(slow);
+      btn.disabled = false;
+      btn.classList.remove("loading");
+      btn.innerHTML = '<span class="btn-label">Sign in</span>';
       $("#login-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
     }
   };
@@ -3429,12 +3442,30 @@ async function render() {
     location.hash = "#/dashboard"; return;
   }
   if (isGradeTeacher() && route === "curriculum") { location.hash = "#/dashboard"; return; }
+  startRouteLoading();
   try {
     await view();
   } catch (err) {
     $("#app").innerHTML = shell(route, `<div class="msg err">${esc(err.message)}</div>`);
     mountShell();
+  } finally {
+    stopRouteLoading();
   }
+}
+
+function startRouteLoading() {
+  let bar = document.getElementById("route-loading");
+  if (!bar) { bar = document.createElement("div"); bar.id = "route-loading"; document.body.appendChild(bar); }
+  bar.classList.remove("done");
+  void bar.offsetWidth;
+  bar.classList.add("active");
+}
+function stopRouteLoading() {
+  const bar = document.getElementById("route-loading");
+  if (!bar) return;
+  bar.classList.remove("active");
+  bar.classList.add("done");
+  setTimeout(() => { bar.classList.remove("done"); bar.style.width = "0"; }, 250);
 }
 
 window.addEventListener("hashchange", render);
