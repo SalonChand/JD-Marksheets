@@ -6,6 +6,15 @@ const db = require("./db");
 const fsp = fs.promises;
 const { buildCurriculum, GRADE_SCALE, ACHIEVEMENT_LEVELS } = require("./curriculum");
 const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+// "Today" in the school's time zone (Nepal), not the server's (Render runs UTC).
+const SCHOOL_TZ = process.env.SCHOOL_TZ || "Asia/Kathmandu";
+function schoolDate(offsetDays = 0) {
+  const d = new Date(Date.now() + offsetDays * 86400000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: SCHOOL_TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+function weekdayOf(isoDate) { return new Date(isoDate + "T00:00:00Z").getUTCDay(); } // 0=Sun..6=Sat
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+function validDay(s) { return typeof s === "string" && ISO_DAY.test(s) && !isNaN(new Date(s + "T00:00:00Z")); }
 
 const PORT = process.env.PORT || 4100;
 
@@ -384,7 +393,11 @@ app.post("/api/leave", auth, async (req, res) => {
   const isGT = req.user.role === "grade_teacher" && await isGradeTeacherOf(req.user.id, st.grade, st.section);
   if (!isG && !isGT && req.user.role !== "admin") return res.status(403).json({ error: "Not allowed for this student" });
   if (!from || !to) return res.status(400).json({ error: "Choose the leave dates" });
+  if (!validDay(from) || !validDay(to)) return res.status(400).json({ error: "Invalid date" });
   if (to < from) return res.status(400).json({ error: "End date is before start date" });
+  if ((new Date(to + "T00:00:00Z") - new Date(from + "T00:00:00Z")) / 86400000 > 60) return res.status(400).json({ error: "Leave can be at most 60 days at a time" });
+  const overlap = await db.get("SELECT from_date, to_date, status FROM leave_requests WHERE student_id=? AND status IN ('pending','approved') AND from_date<=? AND to_date>=? LIMIT 1", [sid, to, from]);
+  if (overlap) return res.status(400).json({ error: `There is already a ${overlap.status} leave request for ${overlap.from_date}${overlap.to_date !== overlap.from_date ? " to " + overlap.to_date : ""}` });
   const now = new Date().toISOString();
   const r = await db.run("INSERT INTO leave_requests(student_id,from_date,to_date,reason,status,requested_by,created_at) VALUES(?,?,?,?,'pending',?,?)", [sid, from, to, (reason || "").trim(), req.user.id, now]);
   // notify the class's grade teacher(s)
@@ -427,20 +440,24 @@ app.post("/api/leave/:id/decide", auth, gradeTeacherOrAdmin, async (req, res) =>
   const st = await db.get("SELECT * FROM students WHERE id=?", [lr.student_id]);
   if (!st) return res.status(404).json({ error: "Student gone" });
   if (req.user.role === "grade_teacher" && !await isGradeTeacherOf(req.user.id, st.grade, st.section)) return res.status(403).json({ error: "Not your class" });
+  if (lr.status !== "pending") return res.status(400).json({ error: `This request was already ${lr.status}` });
   const now = new Date().toISOString();
   await db.run("UPDATE leave_requests SET status=?, reviewed_by=?, decided_at=? WHERE id=?", [decision, req.user.id, now, id]);
   // approved -> mark those days 'leave' in attendance (only within a sane range)
   let marked = 0;
   if (decision === "approved") {
     
-    let d = new Date(lr.from_date + "T00:00:00");
-    const end = new Date(lr.to_date + "T00:00:00");
+    // Work in UTC so the dates don't shift on servers in other time zones.
+    let d = new Date(lr.from_date + "T00:00:00Z");
+    const end = new Date(lr.to_date + "T00:00:00Z");
     let guard = 0;
     while (d <= end && guard < 90) {
       const iso = d.toISOString().slice(0, 10);
-      await db.run(`INSERT INTO attendance(student_id,date,status) VALUES(?,?, 'leave')
-      ON DUPLICATE KEY UPDATE status='leave'`, [st.id, iso]); marked++;
-      d.setDate(d.getDate() + 1); guard++;
+      if (d.getUTCDay() !== 6) { // Saturday is the weekly holiday
+        await db.run(`INSERT INTO attendance(student_id,date,status) VALUES(?,?, 'leave')
+        ON DUPLICATE KEY UPDATE status='leave'`, [st.id, iso]); marked++;
+      }
+      d.setUTCDate(d.getUTCDate() + 1); guard++;
     }
   }
   // notify + SMS the guardians of the child
@@ -722,7 +739,7 @@ async function guardianChild(req, res) {
 }
 
 app.get("/api/guardian/children", auth, guardianOnly, async (req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = schoolDate();
   const ids = await guardianChildIds(req.user.id);
   const out = (await Promise.all(ids.map(async id => {
     const [s, att, tr] = await Promise.all([
@@ -760,7 +777,7 @@ app.get("/api/guardian/child/:sid/attendance", auth, guardianOnly, async (req, r
   const from = String(req.query.from || "0000-01-01");
   const to = String(req.query.to || "9999-12-31");
   const rows = await db.all("SELECT date,status FROM attendance WHERE student_id=? AND date>=? AND date<=? ORDER BY date DESC", [s.id, from, to]);
-  const sum = { present: 0, absent: 0, late: 0 };
+  const sum = { present: 0, absent: 0, late: 0, leave: 0 };
   for (const r of rows) if (sum[r.status] !== undefined) sum[r.status]++;
   res.json({ rows, summary: sum });
 });
@@ -1225,7 +1242,9 @@ app.put("/api/attendance/:grade/:section/:date", auth, gradeTeacherOrAdmin, asyn
     if (!inClass.has(String(Number(sid)))) continue;
     const st = marks[sid];
     const before = await db.get("SELECT status FROM attendance WHERE student_id=? AND date=?", [Number(sid), date]);
-    if (st === "present" || st === "absent" || st === "late") {
+    if (st === "leave") {
+      await db.run("INSERT INTO attendance(student_id,date,status) VALUES(?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)", [Number(sid), date, "leave"]); saved++;
+    } else if (st === "present" || st === "absent" || st === "late") {
       await db.run("INSERT INTO attendance(student_id,date,status) VALUES(?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)", [Number(sid), date, st]); saved++;
       if ((st === "absent" || st === "late") && (!before || before.status !== st)) {
         try {
@@ -1253,7 +1272,7 @@ app.get("/api/attendance-summary/:grade/:section", auth, async (req, res) => {
   const from = req.query.from || "0000-01-01";
   const to = req.query.to || "9999-12-31";
   const students = await db.all("SELECT id,name,roll FROM students WHERE active=1 AND (status IS NULL OR status='current') AND grade=? AND section=? ORDER BY roll,name", [grade, section]);
-  const totalDays = (await db.get("SELECT COUNT(DISTINCT date) c FROM attendance WHERE date>=? AND date<=? AND student_id IN (SELECT id FROM students WHERE grade=? AND section=?)", [from, to, grade, section])).c;
+  const totalDays = Number((await db.get("SELECT COUNT(DISTINCT date) c FROM attendance WHERE status IN ('present','absent','late') AND date>=? AND date<=? AND student_id IN (SELECT id FROM students WHERE grade=? AND section=?)", [from, to, grade, section])).c);
   let rows;
   if (!students.length) { rows = []; }
   else {
@@ -1262,15 +1281,16 @@ app.get("/api/attendance-summary/:grade/:section", auth, async (req, res) => {
     const agg = await db.all(
       `SELECT student_id,
          SUM(status IN ('present','late')) AS present,
-         SUM(status = 'absent') AS absent
+         SUM(status = 'absent') AS absent,
+         SUM(status = 'leave') AS onleave
        FROM attendance WHERE date>=? AND date<=? AND student_id IN (${qs})
        GROUP BY student_id`,
       [from, to, ...ids]);
     const m = {};
-    for (const a of agg) m[a.student_id] = { present: Number(a.present) || 0, absent: Number(a.absent) || 0 };
+    for (const a of agg) m[a.student_id] = { present: Number(a.present) || 0, absent: Number(a.absent) || 0, leave: Number(a.onleave) || 0 };
     rows = students.map(s => {
-      const c = m[s.id] || { present: 0, absent: 0 };
-      return { ...s, present: c.present, absent: c.absent, recorded: c.present + c.absent };
+      const c = m[s.id] || { present: 0, absent: 0, leave: 0 };
+      return { ...s, present: c.present, absent: c.absent, leave: c.leave, recorded: c.present + c.absent };
     });
   }
   res.json({ totalDays, students: rows });
@@ -1286,7 +1306,7 @@ app.post("/api/attendance-to-report/:grade/:section", auth, gradeTeacherOrAdmin,
   if (!term) return res.status(400).json({ error: "Term required" });
   const f = from || "0000-01-01", t = to || "9999-12-31";
   const students = await db.all("SELECT id FROM students WHERE active=1 AND grade=? AND section=?", [grade, section]);
-  const totalDays = (await db.get("SELECT COUNT(DISTINCT date) c FROM attendance WHERE date>=? AND date<=? AND student_id IN (SELECT id FROM students WHERE grade=? AND section=?)", [f, t, grade, section])).c;
+  const totalDays = Number((await db.get("SELECT COUNT(DISTINCT date) c FROM attendance WHERE status IN ('present','absent','late') AND date>=? AND date<=? AND student_id IN (SELECT id FROM students WHERE grade=? AND section=?)", [f, t, grade, section])).c);
   const now = new Date().toISOString();
   let updated = 0;
   for (const s of students) {
@@ -1508,6 +1528,15 @@ app.put("/api/exams/:id/rows", auth, adminOnly, async (req, res) => {
   const id = Number(req.params.id);
   if (!await db.get("SELECT id FROM exams WHERE id=?", [id])) return res.status(404).json({ error: "Not found" });
   const rows = (req.body && req.body.rows) || [];
+  const problems = [];
+  rows.forEach((r, i) => {
+    const n = i + 1, g = Number(r.grade);
+    if (!g || g < 1 || g > 12) problems.push(`row ${n}: choose a grade`);
+    if (!String(r.subject || "").trim()) problems.push(`row ${n}: enter the subject`);
+    if (!validDay(String(r.date || "").trim())) problems.push(`row ${n}: choose a date`);
+    if (r.start_time && r.end_time && r.end_time <= r.start_time) problems.push(`row ${n}: end time must be after start time`);
+  });
+  if (problems.length) return res.status(400).json({ error: "Please fix: " + problems.join("; ") });
   await db.run("DELETE FROM exam_rows WHERE exam_id=?", [id]);
   
   for (let i = 0; i < rows.length; i++) {
@@ -1524,13 +1553,24 @@ app.get("/api/homework", auth, async (req, res) => {
   if (grade) { sql += " AND h.grade=?"; params.push(Number(grade)); }
   if (section) { sql += " AND h.section=?"; params.push(String(section).toUpperCase()); }
   if (subject) { sql += " AND h.subject=?"; params.push(subject); }
+  if (req.user.role === "grade_teacher" || req.user.role === "subject_teacher") {
+    const mine = req.user.role === "grade_teacher"
+      ? (await classesForTeacher(req.user.id)).map(c => [c.grade, c.section || ""])
+      : [...new Map((await subjectsForTeacher(req.user.id)).map(x => [x.grade + "|" + (x.section || ""), [x.grade, x.section || ""]])).values()];
+    if (!mine.length) return res.json([]);
+    sql += " AND (" + mine.map(() => "(h.grade=? AND (h.section='' OR h.section=?))").join(" OR ") + ")";
+    mine.forEach(([g, sec]) => params.push(Number(g), String(sec)));
+  } else if (req.user.role !== "admin") {
+    return res.status(403).json({ error: "Not allowed" });
+  }
   sql += " ORDER BY (h.due_date='') ASC, h.due_date ASC, h.created_at DESC";
   res.json(await db.all(sql, params));
 });
 app.post("/api/homework", auth, async (req, res) => {
   if (!["admin", "grade_teacher", "subject_teacher"].includes(req.user.role)) return res.status(403).json({ error: "Not allowed" });
   const { grade, section, subject, title, details, due_date } = req.body || {};
-  if (!grade || !title) return res.status(400).json({ error: "Grade and title required" });
+  if (!grade || !title || !String(title).trim()) return res.status(400).json({ error: "Grade and title required" });
+  if (due_date && !validDay(String(due_date))) return res.status(400).json({ error: "Invalid due date" });
   if (req.user.role === "grade_teacher" && !await isGradeTeacherOf(req.user.id, Number(grade), section)) {
     return res.status(403).json({ error: "Not your class" });
   }
@@ -1800,14 +1840,13 @@ app.put("/api/timetable/mine-all", auth, async (req, res) => {
 });
 
 app.get("/api/today", auth, async (req, res) => {
-  const now = new Date();
-  const today = now.toISOString().slice(0, 10);
+  const today = schoolDate();
   const mmdd = today.slice(5);
-  const weekAhead = new Date(now.getTime() + 7 * 86400000).toISOString().slice(0, 10);
-  const jsDay = now.getDay();
+  const weekAhead = schoolDate(7);
+  const jsDay = weekdayOf(today);
   const ttDay = jsDay >= 1 && jsDay <= 5 ? jsDay - 1 : null;
 
-  const out = { date: today, weekday: now.toLocaleDateString("en-US", { weekday: "long" }), isSchoolDay: ttDay !== null };
+  const out = { date: today, weekday: ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][jsDay], isSchoolDay: ttDay !== null };
 
   if (req.user.role === "student") {
     const s = await db.get("SELECT * FROM students WHERE id=?", [req.user.student_id]);

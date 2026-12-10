@@ -1021,6 +1021,17 @@ body.print-mode .main { padding: 0 !important; }
 .att-btn.present.on { background: #3d7a4a; color: #fff; }
 .att-btn.absent.on { background: #a03427; color: #fff; }
 .att-btn.late.on { background: var(--gold); color: var(--brown-dark); }
+.att-btn.leave.on { background: #2f4f7f; color: #fff; }
+/* Phones: each student's status buttons get their own full-width row. */
+@media (max-width: 600px) {
+  .att-register, .att-register tbody { display: block; width: 100%; }
+  .att-register thead { display: none; }
+  .att-register tr[data-id] { display: grid; grid-template-columns: 44px 1fr; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .att-register tr[data-id] td { border: none; padding: 2px 4px; }
+  .att-register td.att-cell, .att-register tr[data-id] td:last-child { grid-column: 1 / -1; }
+  .att-register .att-toggle { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
+  .att-register .att-btn { padding: 9px 2px; font-size: 13px; text-align: center; }
+}
 .att-btn:hover:not(.on) { background: var(--cream); }
 
 .enroll-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; max-height: 320px; overflow-y: auto; margin-top: 6px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; }

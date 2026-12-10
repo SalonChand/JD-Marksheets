@@ -1,6 +1,7 @@
 window.__jdStart = Date.now();
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const GRADES = ["A+", "A", "B+", "B", "C+", "C", "D", "NG", "NA"];
@@ -412,7 +413,7 @@ async function viewDashboard() {
   if (isStudent()) {
     const me = CONTEXT.student || {};
     let [hw, t] = await Promise.all([api("/my/homework").catch(() => []), api("/today").catch(() => null)]);
-    const upcoming = hw.filter(h => !h.due_date || h.due_date >= new Date().toISOString().slice(0, 10)).slice(0, 4);
+    const upcoming = hw.filter(h => !h.due_date || h.due_date >= localDay()).slice(0, 4);
     $("#app").innerHTML = shell("dashboard", `
       <div class="page-head"><h1>Hi, ${esc((USER.name || "").split(" ")[0])}</h1></div>
       <div class="stars">★ ★ ★ ★ ★ ★</div>
@@ -1332,7 +1333,7 @@ async function viewEntry() {
     : `<div class="card"><div class="row">
       <label class="field"><span>Class</span><input type="text" value="Grade ${student.grade}${student.section ? " – " + esc(student.section) : ""}" disabled></label>
       <label class="field"><span>Term</span><input type="text" value="${esc(term)}" disabled></label>
-      <label class="field"><span>Report date</span><input type="date" id="r-date" value="${esc(data.date || new Date().toISOString().slice(0, 10))}"></label>
+      <label class="field"><span>Report date</span><input type="date" id="r-date" value="${esc(data.date || localDay())}"></label>
       <label class="field shrink" style="width:210px"><span>Copy grades from</span>
         <select id="copy-term"><option value="">Choose a term…</option>${TERMS.filter(t => t !== term).map(t => `<option>${t}</option>`).join("")}</select></label>
       <div class="shrink"><button class="btn ghost" id="copy-btn" style="margin-bottom:13px">Copy</button></div>
@@ -2082,7 +2083,7 @@ async function viewAttendance() {
   { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
   const grade = params.get("grade") || "";
   const section = params.get("section") || "";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const date = params.get("date") || today;
   const secKey = section ? encodeURIComponent(section) : "-";
 
@@ -2103,6 +2104,7 @@ async function viewAttendance() {
             <button type="button" class="att-btn present ${s.status === "present" ? "on" : ""}" data-set="present">Present</button>
             <button type="button" class="att-btn absent ${s.status === "absent" ? "on" : ""}" data-set="absent">Absent</button>
             <button type="button" class="att-btn late ${s.status === "late" ? "on" : ""}" data-set="late">Late</button>
+            <button type="button" class="att-btn leave ${s.status === "leave" ? "on" : ""}" data-set="leave" title="On approved leave">Leave</button>
           </div>
         </td>
       </tr>`).join("");
@@ -2116,7 +2118,8 @@ async function viewAttendance() {
             <button type="button" class="chip" id="all-clear">Clear</button>
           </div>
         </div>
-        <table class="list att-table"><thead><tr><th style="width:60px">Roll</th><th>Name</th><th style="width:240px">Status</th></tr></thead><tbody>${rows}</tbody></table>
+        <table class="list att-table att-register"><thead><tr><th style="width:60px">Roll</th><th>Name</th><th style="width:300px">Status</th></tr></thead><tbody>${rows}</tbody></table>
+        ${data.students.some(s => s.status === "leave") ? `<p class="muted" style="font-size:13px;margin:8px 0 0">Students on approved leave stay on <b>Leave</b> when you use "Mark all".</p>` : ""}
         <div class="actions" style="margin-top:14px">
           <button class="btn gold" id="save-att">Save attendance</button>
           <span id="att-msg"></span>
@@ -2168,6 +2171,7 @@ async function viewAttendance() {
       });
     });
     const setAll = st => $$(".att-toggle").forEach(tog => {
+      if (tog.dataset.status === "leave") return;
       tog.dataset.status = st;
       $$(".att-btn", tog).forEach(b => b.classList.toggle("on", b.dataset.set === st));
     });
@@ -2280,7 +2284,7 @@ async function viewEcaActivity() {
   const tabContent = tab === "attendance" ? `
     <div class="card">
       <div class="row">
-        <label class="field shrink" style="width:200px"><span>Date</span><input type="date" id="eca-att-date" value="${new Date().toISOString().slice(0,10)}"></label>
+        <label class="field shrink" style="width:200px"><span>Date</span><input type="date" id="eca-att-date" value="${localDay()}"></label>
         <div class="shrink"><button class="btn" id="load-att" style="margin-bottom:13px">Load</button></div>
       </div>
       <div id="eca-att-body"></div>
@@ -2428,7 +2432,7 @@ async function viewHomework() {
   if (isStudent()) {
     const list = await api("/my/homework");
     const cards = list.map(h => {
-      const overdue = h.due_date && h.due_date < new Date().toISOString().slice(0, 10);
+      const overdue = h.due_date && h.due_date < localDay();
       return `<div class="hw-card ${overdue ? "overdue" : ""}">
         <div class="hw-top"><div>${h.subject ? esc(h.subject) : "General"}</div>${h.due_date ? `<span class="hw-due ${overdue ? "over" : ""}">Due ${esc(h.due_date)}</span>` : ""}</div>
         <div class="hw-title">${esc(h.title)}</div>
@@ -2447,7 +2451,8 @@ async function viewHomework() {
     return;
   }
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
-  { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
+  const showAll = params.get("all") === "1";
+  if (!showAll) { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
   const grade = params.get("grade") || "";
   const section = params.get("section") || "";
   const canPost = isAdmin() || isGradeTeacher() || isSubjectTeacher();
@@ -2461,8 +2466,9 @@ async function viewHomework() {
   try { subjectOptions = hwCur.subjects.map(s => `<option>${esc(s.name)}</option>`).join(""); } catch {}
 
   const cards = list.map(h => {
-    const overdue = h.due_date && h.due_date < new Date().toISOString().slice(0, 10);
-    const canDelete = isAdmin() || h.created_by === USER.id || (isGradeTeacher());
+    const overdue = h.due_date && h.due_date < localDay();
+    const mineClass = isGradeTeacher() && (gtClasses() || []).some(c => Number(c.grade) === Number(h.grade) && (c.section || "") === (h.section || ""));
+    const canDelete = isAdmin() || h.created_by === USER.id || mineClass;
     return `<div class="hw-card ${overdue ? "overdue" : ""}" data-id="${h.id}">
       <div class="hw-top">
         <div><span class="hw-class">Grade ${h.grade}${h.section ? " – " + esc(h.section) : ""}</span>${h.subject ? ` · <span class="hw-subj">${esc(h.subject)}</span>` : ""}</div>
@@ -2482,10 +2488,12 @@ async function viewHomework() {
       <div id="hw-msg"></div>
       <form id="add-hw">
         <div class="row">
-          ${gtClasses() ? gtClassField("hw-class", grade, section) : `<label class="field shrink" style="width:120px"><span>Grade</span>
+          ${isSubjectTeacher() ? `<label class="field" style="min-width:240px"><span>Class &amp; subject</span>
+            <select id="hw-st">${((CONTEXT && CONTEXT.subjects) || []).map(x => `<option value="${x.grade}|${esc(x.section || "")}|${esc(x.subject)}">Grade ${x.grade}${x.section ? " – " + esc(x.section) : ""} · ${esc(x.subject)}</option>`).join("")}</select></label>`
+          : `${gtClasses() ? gtClassField("hw-class", grade, section) : `<label class="field shrink" style="width:120px"><span>Grade</span>
             <select name="grade" id="hw-grade" required>${gradeChoices().map(g => `<option value="${g}" ${String(g) === grade ? "selected" : ""}>Grade ${g}</option>`).join("")}</select></label>
           <label class="field shrink" style="width:110px"><span>Section</span><input name="section" value="${esc(section)}" placeholder="A"></label>`}
-          <label class="field shrink" style="width:200px"><span>Subject</span><select name="subject" id="hw-subject"><option value="">— none —</option>${subjectOptions}</select></label>
+          <label class="field shrink" style="width:200px"><span>Subject</span><select name="subject" id="hw-subject"><option value="">— none —</option>${subjectOptions}</select></label>`}
           <label class="field shrink" style="width:160px"><span>Due date</span><input type="date" name="due_date"></label>
         </div>
         <div class="row">
@@ -2513,7 +2521,7 @@ async function viewHomework() {
     if ($("#f-class")) { const v = $("#f-class").value; if (v) { const parts = v.split("|"); g = parts[0]; sec = parts[1]; } }
     else if ($("#f-grade")) { g = $("#f-grade").value; sec = $("#f-section").value.trim(); }
     const p = [g && "grade=" + g, sec && "section=" + encodeURIComponent(sec)].filter(Boolean).join("&");
-    location.hash = "#/homework" + (p ? "?" + p : "");
+    location.hash = "#/homework" + (p ? "?" + p : ($("#f-class") ? "?all=1" : ""));
   };
   if ($("#f-grade")) $("#f-grade").onchange = applyF;
   if ($("#f-section")) $("#f-section").onchange = applyF;
@@ -2533,6 +2541,8 @@ async function viewHomework() {
       const body = Object.fromEntries(f);
       const gv = gtClassValue("hw-class");
       if (gv) { body.grade = gv.grade; body.section = gv.section; }
+      if ($("#hw-st")) { const [g, sec, sub] = $("#hw-st").value.split("|"); body.grade = g; body.section = sec; body.subject = sub; }
+      if (body.due_date && body.due_date < localDay() && !confirm("The due date is in the past. Post anyway?")) return;
       try {
         await api("/homework", { method: "POST", body });
         render();
@@ -2541,8 +2551,8 @@ async function viewHomework() {
   }
   $$(".del-hw").forEach(b => b.onclick = async () => {
     if (!confirm("Delete this homework?")) return;
-    await api("/homework/" + b.closest(".hw-card").dataset.id, { method: "DELETE" });
-    render();
+    try { await api("/homework/" + b.closest(".hw-card").dataset.id, { method: "DELETE" }); render(); }
+    catch (err) { if ($("#hw-msg")) $("#hw-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
   });
 }
 
@@ -2584,8 +2594,8 @@ async function viewExams() {
     };
     $$(".del-exam").forEach(b => b.onclick = async () => {
       if (!confirm("Remove this exam and its schedule?")) return;
-      await api("/exams/" + b.dataset.id, { method: "DELETE" });
-      render();
+      try { await api("/exams/" + b.dataset.id, { method: "DELETE" }); render(); }
+      catch (err) { $("#ex-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
     });
   }
 }
@@ -3021,7 +3031,7 @@ async function viewCurriculum() {
 
 async function viewGuardianLeave() {
   const [kids, list] = await Promise.all([api("/guardian/children").catch(() => []), api("/leave").catch(() => [])]);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const badge = st => st === "approved" ? '<span class="badge done">Approved</span>' : st === "declined" ? '<span class="badge" style="background:#f7e5e2;color:#a03427">Declined</span>' : '<span class="badge empty">Pending</span>';
   $("#app").innerHTML = shell("gleave", `
     <div class="page-head"><h1>Leave requests</h1></div>
@@ -3084,7 +3094,7 @@ async function viewInbox() {
   const data = await api("/notifications");
   const items = data.items || [];
   const fmt = iso => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localDay();
     return iso.slice(0, 10) === today ? new Date(iso).toTimeString().slice(0, 5) : iso.slice(0, 10);
   };
   $("#app").innerHTML = shell("inbox", `
@@ -3298,6 +3308,7 @@ async function viewGuardianHome() {
     const badge = att === "present" ? `<span class="badge done">Present today</span>`
       : att === "late" ? `<span class="badge done">Late today</span>`
       : att === "absent" ? `<span class="badge" style="background:#f3d9d5;color:#a03427">Absent today</span>`
+      : att === "leave" ? `<span class="badge" style="background:#e8eef7;color:#2f4f7f">On leave today</span>`
       : `<span class="badge empty">Attendance not marked yet</span>`;
     return `<div class="card gchild">
       <div class="gchild-top"><h2 style="margin:0">${esc(c.name)}</h2>${badge}</div>
@@ -3359,10 +3370,10 @@ async function viewGAttendance() {
   if (!children.length) return viewGuardianHome();
   const sel = gPickChild(children);
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
-  const month = params.get("month") || new Date().toISOString().slice(0, 7);
+  const month = params.get("month") || localDay().slice(0, 7);
   const from = month + "-01", to = month + "-31";
   const a = await api(`/guardian/child/${sel.id}/attendance?from=${from}&to=${to}`);
-  const statusBadge = st => st === "present" ? `<span class="badge done">Present</span>` : st === "late" ? `<span class="badge done">Late</span>` : `<span class="badge" style="background:#f3d9d5;color:#a03427">Absent</span>`;
+  const statusBadge = st => st === "present" ? `<span class="badge done">Present</span>` : st === "late" ? `<span class="badge done">Late</span>` : st === "leave" ? `<span class="badge" style="background:#e8eef7;color:#2f4f7f">Leave</span>` : `<span class="badge" style="background:#f3d9d5;color:#a03427">Absent</span>`;
   $("#app").innerHTML = shell("gatt", `
     <div class="page-head"><h1>Attendance</h1></div>
     <div class="stars">★ ★ ★ ★ ★ ★</div>
@@ -3375,6 +3386,7 @@ async function viewGAttendance() {
       <span class="tp"><b>${a.summary.present}</b> present</span>
       <span class="tp"><b>${a.summary.absent}</b> absent</span>
       <span class="tp"><b>${a.summary.late}</b> late</span>
+      <span class="tp"><b>${a.summary.leave || 0}</b> leave</span>
     </div></div>
     <div class="card">
       ${a.rows.length ? a.rows.map(r => `<div class="today-line"><span>${esc(r.date)}</span>${statusBadge(r.status)}</div>`).join("") : `<p class="muted">No attendance records for this month.</p>`}
@@ -3387,7 +3399,7 @@ async function viewGHomework() {
   if (!children.length) return viewGuardianHome();
   const sel = gPickChild(children);
   const hw = await api("/guardian/child/" + sel.id + "/homework");
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay();
   const cards = hw.map(h => `
     <div class="hw-card ${h.due_date && h.due_date < today ? "overdue" : ""}">
       <div class="hw-top"><div>${h.subject ? esc(h.subject) : "General"}</div>${h.due_date ? `<span class="hw-due">Due ${esc(h.due_date)}</span>` : ""}</div>
