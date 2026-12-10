@@ -1,3 +1,7 @@
+/* Stop iOS/Android from auto-inflating text (it enlarged random report rows). */
+html { -webkit-text-size-adjust: 100%; -moz-text-size-adjust: 100%; text-size-adjust: 100%; }
+.sheet, .sheet * { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
 :root {
   --brown: #944e25;
   --brown-deep: #5a2d12;
