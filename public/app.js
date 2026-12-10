@@ -1,3 +1,4 @@
+window.__jdStart = Date.now();
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -3470,7 +3471,21 @@ function stopRouteLoading() {
 
 window.addEventListener("hashchange", render);
 if (!location.hash) location.hash = TOKEN ? "#/dashboard" : "#/login";
-render();
+render().finally(dismissSplash);
+
+// Remove the opening splash once the first view is painted, but keep it on
+// screen long enough for the welcome animation to play (min ~1.7s total).
+function dismissSplash() {
+  const splash = document.getElementById("jd-splash");
+  if (!splash) return;
+  const start = window.__jdStart || 0;
+  const elapsed = Date.now() - start;
+  const wait = Math.max(0, 1700 - elapsed);
+  setTimeout(() => {
+    splash.classList.add("jd-hide");
+    setTimeout(() => splash.remove(), 600);
+  }, wait);
+}
 
 if ("serviceWorker" in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
