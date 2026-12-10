@@ -6,11 +6,15 @@ const mysql = require("mysql2/promise");
 async function copyDatabase(srcCfg, dstCfg, { force = false, log = console.log } = {}) {
   const common = { charset: "utf8mb4", dateStrings: true, supportBigNumbers: true, connectTimeout: 20000 };
   const s = await mysql.createConnection({ ...common, ...srcCfg });
+  // Some hosts (e.g. Aiven) default to ANSI mode, which makes SHOW CREATE TABLE
+  // quote names with "double quotes". Use standard MySQL quoting for the copy.
+  await s.query("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'");
   const dstNoDb = { ...common, ...dstCfg }; delete dstNoDb.database;
   const d0 = await mysql.createConnection(dstNoDb);
   await d0.query("CREATE DATABASE IF NOT EXISTS `" + String(dstCfg.database).replace(/`/g, "") + "` CHARACTER SET utf8mb4");
   await d0.end();
   const d = await mysql.createConnection({ ...common, ...dstCfg });
+  await d.query("SET SESSION sql_mode = 'NO_ENGINE_SUBSTITUTION'").catch(() => {});
   try {
     const [tables] = await s.query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'");
     const names = tables.map(r => Object.values(r)[0]);
