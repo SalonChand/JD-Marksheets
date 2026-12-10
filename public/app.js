@@ -2681,7 +2681,7 @@ async function viewNotices() {
     return `<div class="notice-card ${n.pinned ? "pinned" : ""}" data-id="${n.id}">
       <div class="notice-top">
         <span class="notice-title">${n.pinned ? "📌 " : ""}${esc(n.title)}</span>
-        <span class="notice-scope">${n.grade ? "Grade " + n.grade : "Whole school"}</span>
+        <span class="notice-scope">${n.grade ? "Grade " + n.grade + (n.section ? " – " + esc(n.section) : "") : "Whole school"}</span>
       </div>
       ${n.body ? `<div class="notice-body">${esc(n.body)}</div>` : ""}
       <div class="notice-foot"><span>${esc(n.author || "")}${when ? " · " + when : ""}</span>${canDelete ? `<button class="btn danger sm del-notice">Delete</button>` : ""}</div>
@@ -2697,8 +2697,10 @@ async function viewNotices() {
       <form id="add-notice">
         <div class="row">
           <label class="field"><span>Title</span><input name="title" placeholder="e.g. Parents' Day on Friday" required></label>
-          <label class="field shrink" style="width:180px"><span>For</span>
-            <select name="grade"><option value="">Whole school</option>${gradeChoices().map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>
+          ${isGradeTeacher() ? `<label class="field shrink" style="width:200px"><span>For</span>
+            <select name="cls">${((CONTEXT && CONTEXT.classes) || []).map(c => `<option value="${c.grade}|${esc(c.section || "")}">Grade ${c.grade}${c.section ? " – " + esc(c.section) : ""} (your class)</option>`).join("")}</select></label>`
+          : `<label class="field shrink" style="width:180px"><span>For</span>
+            <select name="grade"><option value="">Whole school</option>${gradeChoices().map(g => `<option value="${g}">Grade ${g}</option>`).join("")}</select></label>`}
         </div>
         <label class="field"><span>Details (optional)</span><textarea name="body" placeholder="Write the announcement…"></textarea></label>
         <label class="check" style="margin:8px 0"><input type="checkbox" name="pinned"> Pin to top</label>
@@ -2716,15 +2718,18 @@ async function viewNotices() {
       e.preventDefault();
       const f = new FormData(e.target);
       try {
-        await api("/notices", { method: "POST", body: { title: f.get("title"), body: f.get("body"), grade: f.get("grade"), pinned: f.get("pinned") ? 1 : 0 } });
+        const body = { title: f.get("title"), body: f.get("body"), pinned: f.get("pinned") ? 1 : 0 };
+        if (isGradeTeacher()) { const [g, sec] = String(f.get("cls") || "|").split("|"); body.grade = g; body.section = sec; }
+        else body.grade = f.get("grade");
+        await api("/notices", { method: "POST", body });
         render();
       } catch (err) { $("#notice-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
     };
   }
   $$(".del-notice").forEach(b => b.onclick = async () => {
     if (!confirm("Delete this notice?")) return;
-    await api("/notices/" + b.closest(".notice-card").dataset.id, { method: "DELETE" });
-    render();
+    try { await api("/notices/" + b.closest(".notice-card").dataset.id, { method: "DELETE" }); render(); }
+    catch (err) { $("#notice-msg") ? $("#notice-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>` : alert(err.message); }
   });
 }
 

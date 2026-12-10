@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS notices (
   title VARCHAR(255) NOT NULL,
   body TEXT,
   grade INT,
+  section VARCHAR(10) DEFAULT NULL,
   pinned TINYINT DEFAULT 0,
   created_by INT,
   created_at VARCHAR(40)

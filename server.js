@@ -59,9 +59,19 @@ async function init() {
     for (const g of Object.keys(cur)) await db.run("INSERT INTO curriculum(grade,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)", [Number(g), JSON.stringify(cur[g])]);
     await setSetting("curriculum_version", CURRICULUM_VERSION);
   }
+  await ensureColumns();
   await ensureIndexes();
 }
 
+async function ensureColumns() {
+  const cols = [["notices", "section", "VARCHAR(10) DEFAULT NULL"]];
+  for (const [table, col, def] of cols) {
+    try {
+      const row = await db.get("SELECT 1 AS n FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ? LIMIT 1", [table, col]);
+      if (!row) await db.run(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+    } catch (e) { console.error("ensureColumns:", e.message); }
+  }
+}
 async function ensureIndexes() {
   // Idempotent: create each index only if missing (MySQL 8 has no IF NOT EXISTS for indexes).
   const idx = [
@@ -1549,39 +1559,66 @@ app.delete("/api/homework/:id", auth, async (req, res) => {
   res.json({ ok: true });
 });
 
+// Notice audience: grade NULL = whole school; grade set + section empty = that
+// whole grade (admin); grade + section = that one class (grade teacher).
+// Returns null for "everything" (admin) or a list of [grade, section] classes.
+async function noticeClassesFor(user) {
+  if (user.role === "admin") return null;
+  if (user.role === "student") {
+    const s = await db.get("SELECT grade, section FROM students WHERE id=?", [user.student_id]);
+    return s ? [[s.grade, s.section || ""]] : [];
+  }
+  if (user.role === "guardian") {
+    const ids = await guardianChildIds(user.id);
+    if (!ids.length) return [];
+    const rows = await db.all(`SELECT DISTINCT grade, section FROM students WHERE id IN (${ids.map(() => "?").join(",")})`, ids);
+    return rows.map(r => [r.grade, r.section || ""]);
+  }
+  if (user.role === "grade_teacher") return (await classesForTeacher(user.id)).map(c => [c.grade, c.section || ""]);
+  if (user.role === "subject_teacher") {
+    const seen = {};
+    for (const x of await subjectsForTeacher(user.id)) seen[x.grade + "|" + (x.section || "")] = [x.grade, x.section || ""];
+    return Object.values(seen);
+  }
+  return [];
+}
+async function noticesFor(user, limit) {
+  const classes = await noticeClassesFor(user);
+  let where = "1=1", params = [];
+  if (classes) {
+    const parts = ["n.grade IS NULL", "n.created_by=?"]; params.push(user.id);
+    for (const [g, sec] of classes) { parts.push("(n.grade=? AND (n.section IS NULL OR n.section='' OR n.section=?))"); params.push(Number(g), String(sec)); }
+    where = "(" + parts.join(" OR ") + ")";
+  }
+  return await db.all(`SELECT n.*, u.name AS author FROM notices n LEFT JOIN users u ON u.id=n.created_by
+    WHERE ${where} ORDER BY n.pinned DESC, n.created_at DESC${limit ? " LIMIT " + Number(limit) : ""}`, params);
+}
+
 app.get("/api/notices", auth, async (req, res) => {
-  if (req.user.role === "guardian") {
-    const grades = [...new Set(await Promise.all((await guardianChildIds(req.user.id)).map(async cid => {
-      const st = await db.get("SELECT grade FROM students WHERE id=?", [cid]); return st ? st.grade : -1;
-    })))];
-    const ph = grades.map(() => "?").join(",") || "-1";
-    const rows = await db.all(`SELECT n.*, u.name AS author FROM notices n LEFT JOIN users u ON u.id=n.created_by
-      WHERE n.grade IS NULL OR n.grade IN (${ph}) ORDER BY n.pinned DESC, n.created_at DESC`, [...grades]);
-    return res.json(rows);
-  }
-  let grade = null;
-  if (req.user.role === "student") {
-    const s = await db.get("SELECT grade FROM students WHERE id=?", [req.user.student_id]);
-    grade = s ? s.grade : -1;
-  }
-  let rows;
-  if (grade !== null) {
-    rows = await db.all(`SELECT n.*, u.name AS author FROM notices n LEFT JOIN users u ON u.id=n.created_by
-      WHERE n.grade IS NULL OR n.grade=? ORDER BY n.pinned DESC, n.created_at DESC`, [grade]);
-  } else {
-    rows = await db.all(`SELECT n.*, u.name AS author FROM notices n LEFT JOIN users u ON u.id=n.created_by
-      ORDER BY n.pinned DESC, n.created_at DESC`, []);
-  }
-  res.json(rows);
+  res.json(await noticesFor(req.user));
 });
 app.post("/api/notices", auth, async (req, res) => {
   if (!["admin", "grade_teacher"].includes(req.user.role)) return res.status(403).json({ error: "Not allowed" });
-  const { title, body, grade, pinned } = req.body || {};
-  if (!title) return res.status(400).json({ error: "Title required" });
-  const r = await db.run("INSERT INTO notices(title,body,grade,pinned,created_by,created_at) VALUES(?,?,?,?,?,?)", [title.trim(), (body || "").trim(), grade ? Number(grade) : null, pinned ? 1 : 0, req.user.id, new Date().toISOString()]);
+  const { title, body, pinned } = req.body || {};
+  let grade = req.body && req.body.grade ? Number(req.body.grade) : null;
+  let section = null;
+  if (!title || !String(title).trim()) return res.status(400).json({ error: "Title required" });
+  if (req.user.role === "grade_teacher") {
+    // Grade teachers post to their own class only.
+    section = String((req.body && req.body.section) || "").toUpperCase();
+    if (!grade) {
+      const mine = await classesForTeacher(req.user.id);
+      if (mine.length === 1) { grade = Number(mine[0].grade); section = String(mine[0].section || "").toUpperCase(); }
+      else return res.status(400).json({ error: "Choose which of your classes this notice is for" });
+    }
+    if (!await isGradeTeacherOf(req.user.id, grade, section)) return res.status(403).json({ error: "You can only post notices to your own class" });
+  }
+  const r = await db.run("INSERT INTO notices(title,body,grade,section,pinned,created_by,created_at) VALUES(?,?,?,?,?,?,?)", [String(title).trim(), (body || "").trim(), grade, section, pinned ? 1 : 0, req.user.id, new Date().toISOString()]);
   try {
     let audience;
-    if (grade) {
+    if (grade && section !== null) {
+      audience = await audienceForStudents(await studentsOf(grade, section));
+    } else if (grade) {
       audience = await audienceForStudents(await studentsOf(Number(grade), ""));
       audience = audience.concat((await db.all("SELECT DISTINCT grade_teacher_id AS id FROM classes WHERE grade=? AND grade_teacher_id IS NOT NULL", [Number(grade)])).map(x => x.id));
     } else {
@@ -1780,7 +1817,7 @@ app.get("/api/today", auth, async (req, res) => {
       db.all(`SELECT title,subject,due_date FROM homework WHERE grade=? AND (section='' OR section=?) AND due_date>=? AND due_date<=? ORDER BY due_date`, [s.grade, s.section || "", today, weekAhead]),
       db.all(`SELECT r.date, r.subject, r.start_time, e.name FROM exam_rows r JOIN exams e ON e.id=r.exam_id
       WHERE r.grade=? AND r.date>=? AND r.date<=? ORDER BY r.date, r.start_time`, [s.grade, today, weekAhead]),
-      db.all(`SELECT title, pinned FROM notices WHERE grade IS NULL OR grade=? ORDER BY pinned DESC, created_at DESC LIMIT 4`, [s.grade])
+      noticesFor(req.user, 4)
     ]);
     return res.json(out);
   }
@@ -1789,12 +1826,12 @@ app.get("/api/today", auth, async (req, res) => {
     if (ttDay !== null) {
       out.periods = await db.all("SELECT period,subject,grade,section FROM timetable WHERE teacher=? AND day=? ORDER BY period", [req.user.name, ttDay]);
     } else out.periods = [];
-    out.notices = await db.all("SELECT title, pinned FROM notices ORDER BY pinned DESC, created_at DESC LIMIT 4", []);
+    out.notices = await noticesFor(req.user, 4);
     return res.json(out);
   }
 
   if (req.user.role === "eca_incharge" || req.user.role === "eca_instructor") {
-    out.notices = await db.all("SELECT title, pinned FROM notices ORDER BY pinned DESC, created_at DESC LIMIT 4", []);
+    out.notices = await noticesFor(req.user, 4);
     return res.json(out);
   }
 
@@ -1822,7 +1859,7 @@ app.get("/api/today", auth, async (req, res) => {
     db.all(`SELECT r.date, r.grade, r.subject, e.name FROM exam_rows r JOIN exams e ON e.id=r.exam_id
     WHERE r.date>=? AND r.date<=? ORDER BY r.date LIMIT 8`, [today, weekAhead]),
     db.all(`SELECT title, grade, section, due_date FROM homework WHERE due_date>=? AND due_date<=? ORDER BY due_date LIMIT 8`, [today, weekAhead]),
-    db.all("SELECT title, pinned FROM notices ORDER BY pinned DESC, created_at DESC LIMIT 4", [])
+    noticesFor(req.user, 4)
   ]);
   out.birthdays = birthdays;
   const key = (g, s) => g + "|" + (s || "");
