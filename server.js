@@ -414,7 +414,7 @@ app.get("/api/grade-scale-noop", auth, async (req, res) => res.json({}));
 app.get("/api/users", auth, adminOnly, async (req, res) => {
   res.json(await db.all(`SELECT u.id, u.name, u.email, u.role,
     CASE WHEN u.role='guardian' THEN (
-      SELECT group_concat(s.name, ', ') FROM guardian_students g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=u.id
+      SELECT GROUP_CONCAT(s.name ORDER BY s.name SEPARATOR ', ') FROM guardian_students g JOIN students s ON s.id=g.student_id WHERE g.guardian_id=u.id
     ) ELSE NULL END AS children
     FROM users u WHERE u.role != 'student' ORDER BY u.name`, []));
 });
@@ -595,7 +595,7 @@ app.get("/api/students/:id/eca", auth, async (req, res) => {
     if (!teaches) return res.status(403).json({ error: "Not your class" });
   }
   const rows = await db.all(`SELECT e.grade_val, e.remarks, a.name,
-      (SELECT group_concat(u.name, ', ') FROM eca_instructors i JOIN users u ON u.id=i.user_id WHERE i.activity_id=a.id) AS instructors
+      (SELECT GROUP_CONCAT(u.name ORDER BY u.name SEPARATOR ', ') FROM eca_instructors i JOIN users u ON u.id=i.user_id WHERE i.activity_id=a.id) AS instructors
     FROM eca_enrollment e JOIN eca_activities a ON a.id=e.activity_id WHERE e.student_id=? ORDER BY a.name`, [sid]);
   res.json(rows);
 });
@@ -757,7 +757,7 @@ app.get("/api/classes/:grade/:section/teachers", auth, async (req, res) => {
     return res.status(403).json({ error: "Not your class" });
   }
   const rows = await db.all(`SELECT u.id,u.name,u.email,
-    (SELECT GROUP_CONCAT(subject, '||') FROM teacher_subjects ts WHERE ts.user_id=u.id AND ts.grade=? AND ts.section=?) AS subjects
+    (SELECT GROUP_CONCAT(subject ORDER BY subject SEPARATOR '||') FROM teacher_subjects ts WHERE ts.user_id=u.id AND ts.grade=? AND ts.section=?) AS subjects
     FROM users u WHERE u.role='subject_teacher' AND u.id IN
     (SELECT DISTINCT user_id FROM teacher_subjects WHERE grade=? AND section=?)`, [grade, section, grade, section]);
   const gt = await db.get(`SELECT u.id,u.name,u.email FROM classes c JOIN users u ON u.id=c.grade_teacher_id
@@ -807,7 +807,7 @@ app.delete("/api/classes/:grade/:section/teachers/:userId", auth, gradeTeacherOr
 
 app.get("/api/subject-teachers", auth, gradeTeacherOrAdmin, async (req, res) => {
   const rows = await db.all(`SELECT u.id,u.name,u.email,
-    (SELECT COUNT(DISTINCT grade || '-' || section) FROM teacher_subjects ts WHERE ts.user_id=u.id) AS class_count
+    (SELECT COUNT(DISTINCT CONCAT(grade, '-', section)) FROM teacher_subjects ts WHERE ts.user_id=u.id) AS class_count
     FROM users u WHERE u.role='subject_teacher' ORDER BY u.name`, []);
   res.json(rows);
 });
@@ -815,7 +815,7 @@ app.get("/api/subject-teachers", auth, gradeTeacherOrAdmin, async (req, res) => 
 app.get("/api/teachers", auth, async (req, res) => {
   if (req.user.role !== "admin" && req.user.role !== "grade_teacher") return res.status(403).json({ error: "Not allowed" });
   const users = await db.all(`SELECT u.id,u.name,u.email,u.role,
-    (SELECT GROUP_CONCAT(grade || '|' || section, '::') FROM classes c WHERE c.grade_teacher_id=u.id) AS gt_classes
+    (SELECT GROUP_CONCAT(CONCAT(grade, '|', section) ORDER BY grade, section SEPARATOR '::') FROM classes c WHERE c.grade_teacher_id=u.id) AS gt_classes
     FROM users u WHERE u.role IN ('grade_teacher','subject_teacher') ORDER BY u.role, u.name`, []);
   const subjRows = await db.all("SELECT user_id, grade, section, subject FROM teacher_subjects ORDER BY grade, section, subject", []);
   const byUser = {};
@@ -877,7 +877,7 @@ app.put("/api/reports/:studentId/:term", auth, async (req, res) => {
   const now = new Date().toISOString();
 
   if (req.user.role === "subject_teacher") {
-    const allowed = new Set(await subjectsForTeacher(req.user.id)
+    const allowed = new Set((await subjectsForTeacher(req.user.id))
       .filter(s => s.grade === student.grade && s.section === (student.section || ""))
       .map(s => s.subject));
     if (!allowed.size) return res.status(403).json({ error: "You are not assigned to this class" });
@@ -916,7 +916,7 @@ app.get("/api/reports/class/:grade/:term", auth, async (req, res) => {
   }
   let stAllowed = null;
   if (req.user.role === "subject_teacher") {
-    stAllowed = new Set(await subjectsForTeacher(req.user.id)
+    stAllowed = new Set((await subjectsForTeacher(req.user.id))
       .filter(x => x.grade === grade && (x.section || "") === section)
       .map(x => x.subject));
     if (!stAllowed.size) return res.status(403).json({ error: "You are not assigned to this class" });
@@ -949,7 +949,7 @@ app.put("/api/marks/class/:grade/:term", auth, async (req, res) => {
   }
   let allowed = null;
   if (req.user.role === "subject_teacher") {
-    allowed = new Set(await subjectsForTeacher(req.user.id)
+    allowed = new Set((await subjectsForTeacher(req.user.id))
       .filter(x => x.grade === grade && (x.section || "") === section)
       .map(x => x.subject));
     if (!allowed.size) return res.status(403).json({ error: "You are not assigned to this class" });
@@ -1602,7 +1602,7 @@ app.put("/api/timetable/mine/:grade/:section", auth, async (req, res) => {
   if (req.user.role !== "subject_teacher") return res.status(403).json({ error: "Subject teachers only" });
   const grade = Number(req.params.grade);
   const section = String(req.params.section === "-" ? "" : req.params.section).toUpperCase();
-  const mySubjects = new Set(await subjectsForTeacher(req.user.id)
+  const mySubjects = new Set((await subjectsForTeacher(req.user.id))
     .filter(s => s.grade === grade && (s.section || "") === section).map(s => s.subject));
   if (!mySubjects.size) return res.status(403).json({ error: "You are not assigned to this class" });
   const teacherName = req.user.name;
