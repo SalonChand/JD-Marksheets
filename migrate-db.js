@@ -5,7 +5,7 @@
 //   node migrate-db.js --force    -> replaces tables already copied to the new database
 //
 // Passwords are typed into this terminal (hidden) and are never saved.
-const mysql = require("mysql2/promise");
+const { copyDatabase } = require("./db-copy");
 const readline = require("readline");
 
 const FORCE = process.argv.includes("--force");
@@ -42,65 +42,17 @@ function ask(q, def, hidden) {
   };
   if (!dst.host || !dst.user || !dst.password) { console.log("New database host, user and password are required."); process.exit(1); }
 
-  const common = { charset: "utf8mb4", dateStrings: true, supportBigNumbers: true, bigNumberStrings: false, connectTimeout: 20000 };
-  const s = await mysql.createConnection({ ...common, ...src, ssl: NO_SSL ? undefined : { rejectUnauthorized: false } });
-  console.log("Connected to old database.");
-  const dstNoDb = { ...common, ...dst }; delete dstNoDb.database;
-  const d0 = await mysql.createConnection({ ...dstNoDb, ssl: NO_SSL ? undefined : { minVersion: "TLSv1.2", rejectUnauthorized: true } });
-  await d0.query("CREATE DATABASE IF NOT EXISTS `" + dst.database.replace(/`/g, "") + "` CHARACTER SET utf8mb4");
-  await d0.end();
-  const d = await mysql.createConnection({ ...common, ...dst, ssl: NO_SSL ? undefined : { minVersion: "TLSv1.2", rejectUnauthorized: true } });
-  console.log("Connected to new database.\n");
-
-  const [tables] = await s.query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'");
-  const names = tables.map(r => Object.values(r)[0]);
-  const [existing] = await d.query("SHOW TABLES");
-  const have = new Set(existing.map(r => Object.values(r)[0]));
-  const clash = names.filter(n => have.has(n));
-  if (clash.length && !FORCE) {
-    let rows = 0;
-    for (const n of clash) { const [[c]] = await d.query("SELECT COUNT(*) n FROM `" + n + "`"); rows += Number(c.n); }
-    if (rows > 0) {
-      console.log(`The new database already has data in ${clash.length} of these tables.`);
-      console.log("Nothing was changed. To replace it with a fresh copy, run:  node migrate-db.js --force");
-      process.exit(1);
-    }
+  const srcSsl = NO_SSL ? undefined : { rejectUnauthorized: false };
+  const dstSsl = NO_SSL ? undefined : { minVersion: "TLSv1.2", rejectUnauthorized: true };
+  console.log("\nCopying...\n");
+  const r = await copyDatabase({ ...src, ssl: srcSsl }, { ...dst, ssl: dstSsl }, { force: FORCE });
+  if (r.skipped) {
+    console.log("The new database already has data (" + r.reason + ").");
+    console.log("Nothing was changed. To replace it with a fresh copy, run:  node migrate-db.js --force");
+    process.exit(1);
   }
-
-  const report = [];
-  for (const t of names) {
-    const [[row]] = await s.query("SHOW CREATE TABLE `" + t + "`");
-    let ddl = row["Create Table"].replace(/ AUTO_INCREMENT=\d+/, "");
-    await d.query("DROP TABLE IF EXISTS `" + t + "`");
-    try { await d.query(ddl); }
-    catch (e) {
-      // Older servers may not know MySQL 8's default collation; fall back to a common one.
-      ddl = ddl.replace(/utf8mb4_0900_ai_ci/g, "utf8mb4_general_ci");
-      await d.query(ddl);
-    }
-    const [rows] = await s.query("SELECT * FROM `" + t + "`");
-    if (rows.length) {
-      const cols = Object.keys(rows[0]);
-      const colSql = cols.map(c => "`" + c + "`").join(",");
-      for (let i = 0; i < rows.length; i += 300) {
-        const chunk = rows.slice(i, i + 300).map(r => cols.map(c => r[c]));
-        await d.query("INSERT INTO `" + t + "` (" + colSql + ") VALUES ?", [chunk]);
-      }
-      if (cols.includes("id")) {
-        const [[m]] = await d.query("SELECT MAX(id) m FROM `" + t + "`");
-        if (m.m) { try { await d.query("ALTER TABLE `" + t + "` AUTO_INCREMENT = " + (Number(m.m) + 1)); } catch {} }
-      }
-    }
-    const [[c1]] = await s.query("SELECT COUNT(*) n FROM `" + t + "`");
-    const [[c2]] = await d.query("SELECT COUNT(*) n FROM `" + t + "`");
-    report.push([t, Number(c1.n), Number(c2.n)]);
-    console.log(`  ${t.padEnd(22)} ${String(c1.n).padStart(6)} -> ${String(c2.n).padStart(6)}  ${Number(c1.n) === Number(c2.n) ? "ok" : "MISMATCH"}`);
-  }
-  await s.end(); await d.end();
-  const bad = report.filter(r => r[1] !== r[2]);
-  const total = report.reduce((a, r) => a + r[1], 0);
-  console.log(bad.length
-    ? `\nPROBLEM: ${bad.length} table(s) did not copy fully: ${bad.map(r => r[0]).join(", ")}`
-    : `\nDONE: ${report.length} tables, ${total} rows copied and checked. Your old database was not changed.`);
-  process.exit(bad.length ? 1 : 0);
+  console.log(r.ok
+    ? `\nDONE: ${r.report.length} tables, ${r.rows} rows copied and checked. Your old database was not changed.`
+    : `\nPROBLEM: ${r.bad.length} table(s) did not copy fully: ${r.bad.map(x => x.table).join(", ")}`);
+  process.exit(r.ok ? 0 : 1);
 })().catch(e => { console.error("\nFAILED:", e.message); process.exit(1); });

@@ -1834,8 +1834,36 @@ app.use((err, req, res, next) => {
 });
 
 let server;
+// One-time move from an old database: if MIGRATE_FROM_HOST is set and this
+// database is still empty, copy everything across before starting. Read-only
+// on the old database; skipped automatically once this database has data.
+async function migrateFromOldDatabase() {
+  if (!process.env.MIGRATE_FROM_HOST) return;
+  const { copyDatabase } = require("./db-copy");
+  const src = {
+    host: process.env.MIGRATE_FROM_HOST,
+    port: Number(process.env.MIGRATE_FROM_PORT || 3306),
+    user: process.env.MIGRATE_FROM_USER,
+    password: process.env.MIGRATE_FROM_PASSWORD,
+    database: process.env.MIGRATE_FROM_DB || process.env.DB_NAME,
+    ssl: process.env.MIGRATE_FROM_SSL === "0" ? undefined : { rejectUnauthorized: false },
+  };
+  const dst = {
+    host: process.env.DB_HOST, port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER, password: process.env.DB_PASSWORD, database: process.env.DB_NAME,
+    ssl: process.env.DB_SSL === "verify" ? { minVersion: "TLSv1.2", rejectUnauthorized: true }
+      : (process.env.DB_SSL === "1" ? { rejectUnauthorized: false } : undefined),
+  };
+  console.log("[migrate] copying from old database " + src.host + " ...");
+  const r = await copyDatabase(src, dst, { force: false, log: m => console.log("[migrate]" + m) });
+  if (r.skipped) console.log("[migrate] skipped: " + r.reason + " (already migrated)");
+  else if (!r.ok) throw new Error("migration incomplete: " + r.bad.map(x => x.table).join(", "));
+  else console.log(`[migrate] DONE: ${r.report.length} tables, ${r.rows} rows copied and verified`);
+}
+
 async function start() {
   try {
+    await migrateFromOldDatabase();
     await init();
   } catch (e) {
     console.error("Database init failed:", e.message);
