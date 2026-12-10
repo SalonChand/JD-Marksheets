@@ -1854,6 +1854,12 @@ async function migrateFromOldDatabase() {
     ssl: process.env.DB_SSL === "verify" ? { minVersion: "TLSv1.2", rejectUnauthorized: true }
       : (process.env.DB_SSL === "1" ? { rejectUnauthorized: false } : undefined),
   };
+  // Already migrated? Check the new database first, so the old one is never
+  // contacted again (it may no longer exist).
+  try {
+    const n = await db.get("SELECT COUNT(*) n FROM users", []);
+    if (n && Number(n.n) > 0) { console.log("[migrate] new database already has data - skipping (you can remove the MIGRATE_FROM_* settings)"); return; }
+  } catch { /* tables not created yet: new database is empty */ }
   console.log("[migrate] copying from old database " + src.host + " ...");
   const r = await copyDatabase(src, dst, { force: false, log: m => console.log("[migrate]" + m) });
   if (r.skipped) console.log("[migrate] skipped: " + r.reason + " (already migrated)");

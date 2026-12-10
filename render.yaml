@@ -1,3 +1,7 @@
+# NOTE (Dec 2026): production now runs as the separately created service
+# 'jd-marksheets-sg' (Singapore) on TiDB Cloud (Singapore); this file describes
+# the original Oregon/Aiven service and is kept for reference.
+#
 # Render backend service for JD Marksheets (API + optional same-origin frontend).
 # Create the service from this repo; set the env vars below in the Render dashboard
 # (mark the DB ones as secret). Point them at your Aiven MySQL service.
