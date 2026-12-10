@@ -138,6 +138,20 @@ async function teacherContext(user) {
   }
   return { role: "subject_teacher", subjects: await subjectsForTeacher(user.id) };
 }
+// Who may see a class / a student: admin; the class's grade teacher; a
+// subject teacher assigned to that class. Everyone else (ECA staff etc.) no.
+async function canSeeClass(user, grade, section) {
+  if (user.role === "admin") return true;
+  section = String(section || "").toUpperCase();
+  if (user.role === "grade_teacher") return await isGradeTeacherOf(user.id, Number(grade), section);
+  if (user.role === "subject_teacher") return (await subjectsForTeacher(user.id)).some(x => x.grade === Number(grade) && (x.section || "") === section);
+  return false;
+}
+async function canSeeStudent(user, st) {
+  return !!st && await canSeeClass(user, st.grade, st.section || "");
+}
+const STAFF_MARK_ROLES = ["admin", "grade_teacher", "subject_teacher"];
+
 async function activitiesForInstructor(userId) {
   return await db.all(`SELECT a.id,a.name FROM eca_activities a
     JOIN eca_instructors i ON i.activity_id=a.id WHERE i.user_id=? ORDER BY a.name`, [userId]);
@@ -563,7 +577,7 @@ app.delete("/api/students/:id", auth, gradeTeacherOrAdmin, async (req, res) => {
 app.get("/api/students/:id/profile", auth, async (req, res) => {
   const s = await db.get("SELECT * FROM students WHERE id=?", [Number(req.params.id)]);
   if (!s) return res.status(404).json({ error: "Student not found" });
-  if (req.user.role === "grade_teacher" && !await studentInTeacherClass(req.user.id, s)) {
+  if (!await canSeeStudent(req.user, s)) {
     return res.status(403).json({ error: "Not your class" });
   }
   const reports = (await db.all("SELECT term,data,updated_at FROM reports WHERE student_id=?", [s.id]))
@@ -632,6 +646,9 @@ app.get("/api/students/:id/eca", auth, async (req, res) => {
 });
 
 app.get("/api/students/:id/guardians", auth, gradeTeacherOrAdmin, async (req, res) => {
+  const st = await db.get("SELECT id,grade,section FROM students WHERE id=?", [Number(req.params.id)]);
+  if (!st) return res.status(404).json({ error: "Student not found" });
+  if (!await canSeeStudent(req.user, st)) return res.status(403).json({ error: "Not your class" });
   const rows = await db.all(`SELECT u.id, u.name, u.email,
       (SELECT COUNT(*) FROM guardian_students g2 WHERE g2.guardian_id=u.id) AS children
     FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id=? ORDER BY u.name`, [Number(req.params.id)]);
@@ -653,6 +670,14 @@ app.put("/api/students/:id/guardian", auth, gradeTeacherOrAdmin, async (req, res
     const r = await db.run("INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,'guardian')", [(name || "Guardian of " + s.name).trim(), em, makePassword(password)]);
     g = { id: Number(r.lastInsertRowid) };
   } else if (password) {
+    if (req.user.role !== "admin") {
+      const kids = await db.all("SELECT s.grade, s.section FROM guardian_students gs JOIN students s ON s.id=gs.student_id WHERE gs.guardian_id=?", [g.id]);
+      for (const k of kids) {
+        if (!await isGradeTeacherOf(req.user.id, k.grade, k.section || "")) {
+          return res.status(403).json({ error: "This guardian also has a child in another class, so only an admin can change their password. Leave the password empty to just link them." });
+        }
+      }
+    }
     await db.run("UPDATE users SET password_hash=? WHERE id=?", [makePassword(password), g.id]);
   }
   await db.run("INSERT IGNORE INTO guardian_students(guardian_id,student_id) VALUES(?,?)", [g.id, s.id]);
@@ -812,6 +837,9 @@ app.post("/api/classes/:grade/:section/teachers", auth, gradeTeacherOrAdmin, asy
   const { name, email, password, subjects, userId } = req.body || {};
   if (!Array.isArray(subjects) || !subjects.length) return res.status(400).json({ error: "Select at least one subject" });
   let uid = userId ? Number(userId) : null;
+  if (uid && !await db.get("SELECT id FROM users WHERE id=? AND role='subject_teacher'", [uid])) {
+    return res.status(400).json({ error: "That account is not a subject teacher" });
+  }
   if (!uid) {
     if (!name || !email || !password) return res.status(400).json({ error: "Name, email and password required" });
     try {
@@ -901,11 +929,15 @@ app.put("/api/curriculum/:grade", auth, adminOnly, async (req, res) => {
 });
 
 app.get("/api/reports/:studentId/:term", auth, async (req, res) => {
+  const st = await db.get("SELECT id,grade,section FROM students WHERE id=?", [Number(req.params.studentId)]);
+  if (!st) return res.status(404).json({ error: "Student not found" });
+  if (!await canSeeStudent(req.user, st)) return res.status(403).json({ error: "Not your class" });
   const r = await db.get("SELECT * FROM reports WHERE student_id=? AND term=?", [Number(req.params.studentId), req.params.term]);
   if (!r) return res.json(null);
   res.json({ ...r, data: JSON.parse(r.data) });
 });
 app.put("/api/reports/:studentId/:term", auth, async (req, res) => {
+  if (!STAFF_MARK_ROLES.includes(req.user.role)) return res.status(403).json({ error: "Not allowed" });
   const student = await db.get("SELECT * FROM students WHERE id=?", [Number(req.params.studentId)]);
   if (!student) return res.status(404).json({ error: "Student not found" });
   const now = new Date().toISOString();
@@ -943,6 +975,7 @@ app.put("/api/reports/:studentId/:term", auth, async (req, res) => {
   res.json({ ok: true, updated_at: now });
 });
 app.get("/api/reports/class/:grade/:term", auth, async (req, res) => {
+  if (!STAFF_MARK_ROLES.includes(req.user.role)) return res.status(403).json({ error: "Not allowed" });
   const section = (req.query.section || "").toUpperCase();
   const grade = Number(req.params.grade);
   if (req.user.role === "grade_teacher" && !await isGradeTeacherOf(req.user.id, grade, section)) {
@@ -1040,6 +1073,9 @@ app.post("/api/reports/copy", auth, async (req, res) => {
   const { grade, section, fromTerm, toTerm, mode } = req.body || {};
   if (!grade || !fromTerm || !toTerm) return res.status(400).json({ error: "grade, fromTerm and toTerm required" });
   if (fromTerm === toTerm) return res.status(400).json({ error: "Source and destination terms are the same" });
+  if (req.user.role !== "admin" && !(req.user.role === "grade_teacher" && await isGradeTeacherOf(req.user.id, Number(grade), String(section || "").toUpperCase()))) {
+    return res.status(403).json({ error: "Only the class's grade teacher or an admin can copy a term" });
+  }
   let sql = "SELECT id FROM students WHERE active=1 AND grade=?";
   const params = [Number(grade)];
   if (section) { sql += " AND section=?"; params.push(String(section).toUpperCase()); }
@@ -1086,7 +1122,7 @@ app.get("/api/analytics/:grade/:term", auth, async (req, res) => {
   const grade = Number(req.params.grade);
   const term = req.params.term;
   const section = (req.query.section || "").toUpperCase();
-  if (req.user.role === "grade_teacher" && !await isGradeTeacherOf(req.user.id, grade, section)) {
+  if (!await canSeeClass(req.user, grade, section)) {
     return res.status(403).json({ error: "Not your class" });
   }
   const curRow = await db.get("SELECT data FROM curriculum WHERE grade=?", [grade]);
@@ -1152,10 +1188,10 @@ app.get("/api/attendance/:grade/:section/:date", auth, async (req, res) => {
   const grade = Number(req.params.grade);
   const section = String(req.params.section === "-" ? "" : req.params.section).toUpperCase();
   const date = req.params.date;
-  if (req.user.role === "subject_teacher") return res.status(403).json({ error: "Not allowed" });
-  if (req.user.role === "grade_teacher" && !await isGradeTeacherOf(req.user.id, grade, section)) {
+  if (req.user.role !== "admin" && !(req.user.role === "grade_teacher" && await isGradeTeacherOf(req.user.id, grade, section))) {
     return res.status(403).json({ error: "Not your class" });
   }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "Invalid date" });
   const students = await db.all("SELECT id,name,roll FROM students WHERE active=1 AND (status IS NULL OR status='current') AND grade=? AND section=? ORDER BY roll,name", [grade, section]);
   const marks = {};
   for (const r of await db.all("SELECT student_id,status FROM attendance WHERE date=? AND student_id IN (SELECT id FROM students WHERE grade=? AND section=?)", [date, grade, section])) {
@@ -1171,13 +1207,12 @@ app.put("/api/attendance/:grade/:section/:date", auth, gradeTeacherOrAdmin, asyn
   if (req.user.role === "grade_teacher" && !await isGradeTeacherOf(req.user.id, grade, section)) {
     return res.status(403).json({ error: "Not your class" });
   }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "Invalid date" });
   const marks = (req.body && req.body.marks) || {};
-  
-  
-  
-  
+  const inClass = new Set((await db.all("SELECT id FROM students WHERE active=1 AND grade=? AND section=?", [grade, section])).map(r => String(r.id)));
   let saved = 0;
   for (const sid of Object.keys(marks)) {
+    if (!inClass.has(String(Number(sid)))) continue;
     const st = marks[sid];
     const before = await db.get("SELECT status FROM attendance WHERE student_id=? AND date=?", [Number(sid), date]);
     if (st === "present" || st === "absent" || st === "late") {
@@ -1202,6 +1237,9 @@ app.put("/api/attendance/:grade/:section/:date", auth, gradeTeacherOrAdmin, asyn
 app.get("/api/attendance-summary/:grade/:section", auth, async (req, res) => {
   const grade = Number(req.params.grade);
   const section = String(req.params.section === "-" ? "" : req.params.section).toUpperCase();
+  if (req.user.role !== "admin" && !(req.user.role === "grade_teacher" && await isGradeTeacherOf(req.user.id, grade, section))) {
+    return res.status(403).json({ error: "Not your class" });
+  }
   const from = req.query.from || "0000-01-01";
   const to = req.query.to || "9999-12-31";
   const students = await db.all("SELECT id,name,roll FROM students WHERE active=1 AND (status IS NULL OR status='current') AND grade=? AND section=? ORDER BY roll,name", [grade, section]);
@@ -1802,6 +1840,7 @@ app.get("/api/today", auth, async (req, res) => {
 });
 
 app.get("/api/stats", auth, async (req, res) => {
+  if (req.user.role !== "admin" && req.user.role !== "grade_teacher") return res.status(403).json({ error: "Not allowed" });
   if (req.user.role === "grade_teacher") {
     const classes = await classesForTeacher(req.user.id);
     let students = 0, reports = 0;
