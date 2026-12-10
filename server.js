@@ -58,6 +58,33 @@ async function init() {
     for (const g of Object.keys(cur)) await db.run("INSERT INTO curriculum(grade,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)", [Number(g), JSON.stringify(cur[g])]);
     await setSetting("curriculum_version", CURRICULUM_VERSION);
   }
+  await ensureIndexes();
+}
+
+async function ensureIndexes() {
+  // Idempotent: create each index only if missing (MySQL 8 has no IF NOT EXISTS for indexes).
+  const idx = [
+    ["students", "idx_students_grade_sec", "grade, section"],
+    ["students", "idx_students_active", "active"],
+    ["users", "idx_users_student", "student_id"],
+    ["users", "idx_users_role", "role"],
+    ["guardian_students", "idx_gs_student", "student_id"],
+    ["teacher_subjects", "idx_ts_user", "user_id"],
+    ["timetable", "idx_tt_teacher", "teacher"],
+    ["homework", "idx_hw_grade_sec", "grade, section"],
+    ["notices", "idx_notices_grade", "grade"],
+    ["classes", "idx_classes_gt", "grade_teacher_id"],
+    ["eca_enrollment", "idx_eca_enr_student", "student_id"],
+    ["eca_instructors", "idx_eca_inst_user", "user_id"],
+  ];
+  for (const [table, name, cols] of idx) {
+    try {
+      const row = await db.get(
+        "SELECT 1 AS n FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ? LIMIT 1",
+        [table, name]);
+      if (!row) await db.run(`CREATE INDEX ${name} ON ${table} (${cols})`);
+    } catch (e) { /* non-fatal: a missing index only costs speed */ }
+  }
 }
 
 function signToken(userId) {
@@ -394,7 +421,7 @@ app.get("/api/users", auth, adminOnly, async (req, res) => {
 app.post("/api/users", auth, adminOnly, async (req, res) => {
   const { name, email, password, role } = req.body || {};
   if (!name || !email || !password) return res.status(400).json({ error: "Name, email and password required" });
-  const validRole = ["admin", "grade_teacher", "subject_teacher", "eca_incharge"].includes(role) ? role : "grade_teacher";
+  const validRole = ["admin", "grade_teacher", "subject_teacher", "eca_incharge", "eca_instructor"].includes(role) ? role : "grade_teacher";
   try {
     const r = await db.run("INSERT INTO users(name,email,password_hash,role) VALUES(?,?,?,?)", [name.trim(), email.trim().toLowerCase(), makePassword(password), validRole]);
     res.json({ id: Number(r.lastInsertRowid) });
@@ -417,6 +444,21 @@ app.put("/api/password", auth, async (req, res) => {
   res.json({ ok: true });
 });
 
+async function attachGuardians(rows) {
+  if (!rows.length) return rows;
+  const ids = rows.map(r => r.id);
+  const qs = ids.map(() => "?").join(",");
+  const gmap = {};
+  const gs = await db.all(
+    `SELECT g.student_id AS sid, u.name, u.email FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id IN (${qs}) ORDER BY u.name`,
+    ids);
+  for (const g of gs) { (gmap[g.sid] = gmap[g.sid] || []).push(g); }
+  return rows.map(r => {
+    const list = gmap[r.id] || [];
+    return { ...r, linkedGuardians: list.map(x => x.name).join(", "), linkedGuardianEmails: list.map(x => x.email).join(", ") };
+  });
+}
+
 app.get("/api/students", auth, async (req, res) => {
   const { grade, section, batch, status } = req.query;
   let sql = "SELECT * FROM students WHERE active=1";
@@ -436,10 +478,7 @@ app.get("/api/students", auth, async (req, res) => {
   sql += " ORDER BY grade, section, roll, name";
   const rows = await db.all(sql, params);
   
-  res.json(await Promise.all(rows.map(async r => {
-    const gs = await db.all(`SELECT u.name, u.email FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id=? ORDER BY u.name`, [r.id]);
-    return { ...r, linkedGuardians: gs.map(x => x.name).join(", "), linkedGuardianEmails: gs.map(x => x.email).join(", ") };
-  })));
+  res.json(await attachGuardians(rows));
 });
 app.get("/api/batches", auth, async (req, res) => {
   const rows = await db.all("SELECT batch, COUNT(*) c FROM students WHERE active=1 AND status='passed' AND batch != '' GROUP BY batch ORDER BY batch DESC", []);
@@ -466,7 +505,7 @@ app.post("/api/students/bulk", auth, gradeTeacherOrAdmin, async (req, res) => {
 app.put("/api/students/:id", auth, gradeTeacherOrAdmin, async (req, res) => {
   const cur = await db.get("SELECT * FROM students WHERE id=?", [Number(req.params.id)]);
   if (!cur) return res.status(404).json({ error: "Not found" });
-  if (req.user.role === "grade_teacher" && !studentInTeacherClass(req.user.id, cur)) {
+  if (req.user.role === "grade_teacher" && !await studentInTeacherClass(req.user.id, cur)) {
     return res.status(403).json({ error: "Not your class" });
   }
   const { name, grade, section, roll, dob, guardian, contact, admission, batch } = req.body || {};
@@ -483,7 +522,7 @@ app.post("/api/students/graduate", auth, adminOnly, async (req, res) => {
 });
 app.delete("/api/students/:id", auth, gradeTeacherOrAdmin, async (req, res) => {
   const cur = await db.get("SELECT * FROM students WHERE id=?", [Number(req.params.id)]);
-  if (cur && req.user.role === "grade_teacher" && !studentInTeacherClass(req.user.id, cur)) {
+  if (cur && req.user.role === "grade_teacher" && !await studentInTeacherClass(req.user.id, cur)) {
     return res.status(403).json({ error: "Not your class" });
   }
   await db.run("UPDATE students SET active=0 WHERE id=?", [Number(req.params.id)]);
@@ -493,10 +532,10 @@ app.delete("/api/students/:id", auth, gradeTeacherOrAdmin, async (req, res) => {
 app.get("/api/students/:id/profile", auth, async (req, res) => {
   const s = await db.get("SELECT * FROM students WHERE id=?", [Number(req.params.id)]);
   if (!s) return res.status(404).json({ error: "Student not found" });
-  if (req.user.role === "grade_teacher" && !studentInTeacherClass(req.user.id, s)) {
+  if (req.user.role === "grade_teacher" && !await studentInTeacherClass(req.user.id, s)) {
     return res.status(403).json({ error: "Not your class" });
   }
-  const reports = await db.all("SELECT term,data,updated_at FROM reports WHERE student_id=?", [s.id])
+  const reports = (await db.all("SELECT term,data,updated_at FROM reports WHERE student_id=?", [s.id]))
     .map(r => ({ term: r.term, data: JSON.parse(r.data), updated_at: r.updated_at }));
   const cls = await db.get("SELECT c.grade,c.section,u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?", [s.grade, s.section]);
   const login = await db.get("SELECT email FROM users WHERE role='student' AND student_id=?", [s.id]);
@@ -619,19 +658,19 @@ async function guardianChild(req, res) {
 app.get("/api/guardian/children", auth, guardianOnly, async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const ids = await guardianChildIds(req.user.id);
-  const out = await Promise.all(ids.map(async id => {
+  const out = (await Promise.all(ids.map(async id => {
     const s = await db.get("SELECT id,name,grade,section,roll FROM students WHERE id=?", [id]);
     if (!s) return null;
     const cls = await db.get("SELECT u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?", [s.grade, s.section || ""]);
     const att = await db.get("SELECT status FROM attendance WHERE student_id=? AND date=?", [id, today]);
     const terms = (await db.get("SELECT COUNT(*) n FROM reports WHERE student_id=?", [id])).n;
     return { ...s, teacher: cls ? cls.teacher : null, attendanceToday: att ? att.status : null, reportCount: terms };
-  })).filter(Boolean);
+  }))).filter(Boolean);
   res.json(out);
 });
 app.get("/api/guardian/child/:sid/report", auth, guardianOnly, async (req, res) => {
   const s = await guardianChild(req, res); if (!s) return;
-  const reports = await db.all("SELECT term,data,updated_at FROM reports WHERE student_id=?", [s.id])
+  const reports = (await db.all("SELECT term,data,updated_at FROM reports WHERE student_id=?", [s.id]))
     .map(r => ({ term: r.term, data: JSON.parse(r.data), updated_at: r.updated_at }));
   const cls = await db.get("SELECT c.grade,c.section,u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?", [s.grade, s.section]);
   res.json({ student: s, reports, classInfo: cls || null });
@@ -664,7 +703,7 @@ function studentOnly(req, res, next) {
 app.get("/api/my/report", auth, studentOnly, async (req, res) => {
   const s = await db.get("SELECT * FROM students WHERE id=?", [req.user.student_id]);
   if (!s) return res.status(404).json({ error: "Not found" });
-  const reports = await db.all("SELECT term,data,updated_at FROM reports WHERE student_id=?", [s.id])
+  const reports = (await db.all("SELECT term,data,updated_at FROM reports WHERE student_id=?", [s.id]))
     .map(r => ({ term: r.term, data: JSON.parse(r.data), updated_at: r.updated_at }));
   const cls = await db.get("SELECT c.grade,c.section,u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?", [s.grade, s.section]);
   res.json({ student: s, reports, classInfo: cls || null });
@@ -1133,11 +1172,25 @@ app.get("/api/attendance-summary/:grade/:section", auth, async (req, res) => {
   const to = req.query.to || "9999-12-31";
   const students = await db.all("SELECT id,name,roll FROM students WHERE active=1 AND (status IS NULL OR status='current') AND grade=? AND section=? ORDER BY roll,name", [grade, section]);
   const totalDays = (await db.get("SELECT COUNT(DISTINCT date) c FROM attendance WHERE date>=? AND date<=? AND student_id IN (SELECT id FROM students WHERE grade=? AND section=?)", [from, to, grade, section])).c;
-  const rows = await Promise.all(students.map(async s => {
-    const present = (await db.get("SELECT COUNT(*) c FROM attendance WHERE student_id=? AND date>=? AND date<=? AND status IN ('present','late')", [s.id, from, to])).c;
-    const absent = (await db.get("SELECT COUNT(*) c FROM attendance WHERE student_id=? AND date>=? AND date<=? AND status='absent'", [s.id, from, to])).c;
-    return { ...s, present, absent, recorded: present + absent };
-  }));
+  let rows;
+  if (!students.length) { rows = []; }
+  else {
+    const ids = students.map(s => s.id);
+    const qs = ids.map(() => "?").join(",");
+    const agg = await db.all(
+      `SELECT student_id,
+         SUM(status IN ('present','late')) AS present,
+         SUM(status = 'absent') AS absent
+       FROM attendance WHERE date>=? AND date<=? AND student_id IN (${qs})
+       GROUP BY student_id`,
+      [from, to, ...ids]);
+    const m = {};
+    for (const a of agg) m[a.student_id] = { present: Number(a.present) || 0, absent: Number(a.absent) || 0 };
+    rows = students.map(s => {
+      const c = m[s.id] || { present: 0, absent: 0 };
+      return { ...s, present: c.present, absent: c.absent, recorded: c.present + c.absent };
+    });
+  }
   res.json({ totalDays, students: rows });
 });
 
@@ -1206,7 +1259,7 @@ app.delete("/api/eca/activities/:id", auth, ecaManageOnly, async (req, res) => {
 app.get("/api/eca/activities/:id", auth, async (req, res) => {
   const id = Number(req.params.id);
   const isGT = req.user.role === "grade_teacher";
-  if (!isGT && !canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
+  if (!isGT && !await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const act = await db.get("SELECT * FROM eca_activities WHERE id=?", [id]);
   if (!act) return res.status(404).json({ error: "Activity not found" });
   const instructors = await db.all(`SELECT u.id,u.name,u.email FROM eca_instructors i JOIN users u ON u.id=i.user_id WHERE i.activity_id=?`, [id]);
@@ -1221,7 +1274,7 @@ app.get("/api/eca/activities/:id", auth, async (req, res) => {
 
 // ECA incharge/instructors can view student lists (read-only) to enroll them
 app.get("/api/eca/students", auth, async (req, res) => {
-  if (!canAccessActivity(req.user, req.query.activity || 0) && !canManageEca(req.user) && req.user.role !== "eca_instructor") {
+  if (!await canAccessActivity(req.user, req.query.activity || 0) && !canManageEca(req.user) && req.user.role !== "eca_instructor") {
     return res.status(403).json({ error: "Not allowed" });
   }
   const grade = req.query.grade;
@@ -1231,10 +1284,7 @@ app.get("/api/eca/students", auth, async (req, res) => {
   sql += " ORDER BY grade, section, roll, name";
   const rows = await db.all(sql, params);
   
-  res.json(await Promise.all(rows.map(async r => {
-    const gs = await db.all(`SELECT u.name, u.email FROM guardian_students g JOIN users u ON u.id=g.guardian_id WHERE g.student_id=? ORDER BY u.name`, [r.id]);
-    return { ...r, linkedGuardians: gs.map(x => x.name).join(", "), linkedGuardianEmails: gs.map(x => x.email).join(", ") };
-  })));
+  res.json(await attachGuardians(rows));
 });
 
 app.post("/api/eca/activities/:id/instructors", auth, ecaManageOnly, async (req, res) => {
@@ -1262,7 +1312,7 @@ app.delete("/api/eca/activities/:id/instructors/:userId", auth, ecaManageOnly, a
 
 app.post("/api/eca/activities/:id/enroll", auth, async (req, res) => {
   const id = Number(req.params.id);
-  if (!canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
+  if (!await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const ids = (req.body && req.body.studentIds) || [];
   
   let n = 0;
@@ -1272,14 +1322,14 @@ app.post("/api/eca/activities/:id/enroll", auth, async (req, res) => {
 
 app.delete("/api/eca/activities/:id/enroll/:studentId", auth, async (req, res) => {
   const id = Number(req.params.id);
-  if (!canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
+  if (!await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   await db.run("DELETE FROM eca_enrollment WHERE activity_id=? AND student_id=?", [id, Number(req.params.studentId)]);
   res.json({ ok: true });
 });
 
 app.put("/api/eca/activities/:id/grade/:studentId", auth, async (req, res) => {
   const id = Number(req.params.id);
-  if (!canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
+  if (!await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const { grade_val, remarks } = req.body || {};
   await db.run("UPDATE eca_enrollment SET grade_val=?, remarks=? WHERE activity_id=? AND student_id=?", [(grade_val || "").trim(), (remarks || "").trim(), id, Number(req.params.studentId)]);
   res.json({ ok: true });
@@ -1287,7 +1337,7 @@ app.put("/api/eca/activities/:id/grade/:studentId", auth, async (req, res) => {
 
 app.get("/api/eca/activities/:id/attendance/:date", auth, async (req, res) => {
   const id = Number(req.params.id);
-  if (!canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
+  if (!await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const date = req.params.date;
   const students = await db.all(`SELECT s.id,s.name,s.grade,s.section,s.roll FROM eca_enrollment e JOIN students s ON s.id=e.student_id
     WHERE e.activity_id=? AND s.active=1 ORDER BY s.grade,s.section,s.roll,s.name`, [id]);
@@ -1298,7 +1348,7 @@ app.get("/api/eca/activities/:id/attendance/:date", auth, async (req, res) => {
 
 app.put("/api/eca/activities/:id/attendance/:date", auth, async (req, res) => {
   const id = Number(req.params.id);
-  if (!canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
+  if (!await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const date = req.params.date;
   const marks = (req.body && req.body.marks) || {};
   
@@ -1596,7 +1646,7 @@ app.get("/api/my-routine", auth, async (req, res) => {
     if (!seen[k]) { seen[k] = { grade: s.grade, section: s.section || "", subjects: [] }; classes.push(seen[k]); }
     seen[k].subjects.push(s.subject);
   }
-  const slots = await db.all("SELECT grade,section,day,period,subject FROM timetable WHERE teacher=? ORDER BY day,period", [req.user.name])
+  const slots = (await db.all("SELECT grade,section,day,period,subject FROM timetable WHERE teacher=? ORDER BY day,period", [req.user.name]))
     .filter(r => mine.some(s => s.grade === r.grade && (s.section || "") === (r.section || "") && s.subject === r.subject));
   res.json({ classes, slots });
 });

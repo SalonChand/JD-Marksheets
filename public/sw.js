@@ -1,4 +1,4 @@
-const CACHE = "jd-marksheet-v67";
+const CACHE = "jd-marksheet-v68";
 const SHELL = [
   "/", "/index.html", "/styles.css", "/fonts.css", "/app.js",
   "/logo.png", "/manifest.json",
@@ -41,16 +41,22 @@ self.addEventListener("fetch", e => {
     return;
   }
 
-  // Static assets: network-first (fresh updates), fall back to cache offline.
+  // Static assets: stale-while-revalidate — serve the cached copy instantly for
+  // speed, and refresh the cache from the network in the background. Shell assets
+  // (app.js, styles.css, etc.) change only on a version bump, which clears the old
+  // cache on activate, so a stale asset is replaced on the next load, not held.
   e.respondWith(
-    fetch(req)
-      .then(res => {
-        if (res && res.status === 200 && url.origin === self.location.origin) {
-          const copy = res.clone();
-          caches.open(CACHE).then(c => c.put(req, copy));
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).then(r => r || caches.match("/index.html")))
+    caches.open(CACHE).then(async cache => {
+      const cached = await cache.match(req);
+      const network = fetch(req)
+        .then(res => {
+          if (res && res.status === 200 && url.origin === self.location.origin) {
+            cache.put(req, res.clone());
+          }
+          return res;
+        })
+        .catch(() => cached || caches.match("/index.html"));
+      return cached || network;
+    })
   );
 });

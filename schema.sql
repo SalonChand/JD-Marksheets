@@ -163,3 +163,6 @@ CREATE TABLE IF NOT EXISTS timetable (
   teacher VARCHAR(255) DEFAULT '',
   UNIQUE KEY uq_tt (grade, section, day, period)
 );
+
+-- Performance indexes (added v68). CREATE INDEX IF NOT EXISTS isn't supported on
+-- older MySQL, so these are applied idempotently by the server's ensureIndexes().
