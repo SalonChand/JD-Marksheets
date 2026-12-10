@@ -27,6 +27,7 @@ function checkPassword(pw, stored) {
 }
 async function setSetting(key, value) {
   await db.run("INSERT INTO settings(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)", [key, String(value)]);
+  MEMO.clear();
 }
 
 let SECRET = null;
@@ -92,6 +93,18 @@ function signToken(userId) {
   const sig = crypto.createHmac("sha256", SECRET).update(payload).digest("base64url");
   return payload + "." + sig;
 }
+// Short-lived in-memory cache (single server instance). Any non-GET request
+// clears it, so edits are seen immediately.
+const MEMO = new Map();
+async function memo(key, ttlMs, fn) {
+  const hit = MEMO.get(key);
+  if (hit && Date.now() - hit.t < ttlMs) return hit.p;
+  const p = Promise.resolve().then(fn);
+  MEMO.set(key, { t: Date.now(), p });
+  p.catch(() => MEMO.delete(key));
+  return p;
+}
+
 async function verifyToken(token) {
   if (!token) return null;
   const [payload, sig] = token.split(".");
@@ -101,7 +114,8 @@ async function verifyToken(token) {
   try {
     const data = JSON.parse(Buffer.from(payload, "base64url").toString());
     if (data.e < Date.now()) return null;
-    return await db.get("SELECT id,name,email,role,student_id FROM users WHERE id=?", [data.u]) || null;
+    const u = await memo("user:" + data.u, 60000, () => db.get("SELECT id,name,email,role,student_id FROM users WHERE id=?", [data.u]));
+    return u ? { ...u } : null;
   } catch {
     return null;
   }
@@ -161,6 +175,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use(express.json({ limit: "2mb" }));
+app.use((req, res, next) => { if (req.method !== "GET" && req.method !== "HEAD" && req.method !== "OPTIONS") MEMO.clear(); next(); });
 
 // Public health check for Render (no auth) — returns 200 as soon as the app is up.
 app.get("/api/health", (req, res) => res.json({ ok: true }));
@@ -194,9 +209,17 @@ function gradeTeacherOrAdmin(req, res, next) {
   next();
 }
 
+async function allSettings() {
+  return memo("settings", 60000, async () => {
+    const rows = await db.all("SELECT `key`,value FROM settings", []);
+    const out = {};
+    for (const r of rows) out[r.key] = r.value;
+    return out;
+  });
+}
 async function getSetting(k, def) {
-  const r = await db.get("SELECT value FROM settings WHERE `key`=?", [k]);
-  return r ? r.value : def;
+  const all = await allSettings();
+  return Object.prototype.hasOwnProperty.call(all, k) ? all[k] : def;
 }
 
 async function normalizePhone(raw) {
@@ -308,9 +331,8 @@ app.post("/api/login", async (req, res) => {
 app.get("/api/me", auth, async (req, res) => res.json({ user: req.user, context: await teacherContext(req.user) }));
 
 app.get("/api/settings", auth, async (req, res) => {
-  const rows = await db.all("SELECT `key`,value FROM settings WHERE `key` NOT IN ('secret','seeded')", []);
-  const out = {};
-  for (const r of rows) out[r.key] = r.value;
+  const out = { ...(await allSettings()) };
+  delete out.secret; delete out.seeded;
   res.json(out);
 });
 app.put("/api/settings", auth, adminOnly, async (req, res) => {
@@ -659,11 +681,14 @@ app.get("/api/guardian/children", auth, guardianOnly, async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
   const ids = await guardianChildIds(req.user.id);
   const out = (await Promise.all(ids.map(async id => {
-    const s = await db.get("SELECT id,name,grade,section,roll FROM students WHERE id=?", [id]);
+    const [s, att, tr] = await Promise.all([
+      db.get("SELECT id,name,grade,section,roll FROM students WHERE id=?", [id]),
+      db.get("SELECT status FROM attendance WHERE student_id=? AND date=?", [id, today]),
+      db.get("SELECT COUNT(*) n FROM reports WHERE student_id=?", [id])
+    ]);
     if (!s) return null;
     const cls = await db.get("SELECT u.name AS teacher FROM classes c LEFT JOIN users u ON u.id=c.grade_teacher_id WHERE c.grade=? AND c.section=?", [s.grade, s.section || ""]);
-    const att = await db.get("SELECT status FROM attendance WHERE student_id=? AND date=?", [id, today]);
-    const terms = (await db.get("SELECT COUNT(*) n FROM reports WHERE student_id=?", [id])).n;
+    const terms = tr.n;
     return { ...s, teacher: cls ? cls.teacher : null, attendanceToday: att ? att.status : null, reportCount: terms };
   }))).filter(Boolean);
   res.json(out);
@@ -1697,11 +1722,13 @@ app.get("/api/today", auth, async (req, res) => {
   if (req.user.role === "student") {
     const s = await db.get("SELECT * FROM students WHERE id=?", [req.user.student_id]);
     if (!s) return res.json(out);
-    out.periods = ttDay === null ? [] : await db.all("SELECT period,subject,teacher FROM timetable WHERE grade=? AND section=? AND day=? ORDER BY period", [s.grade, s.section || "", ttDay]);
-    out.homeworkDue = await db.all(`SELECT title,subject,due_date FROM homework WHERE grade=? AND (section='' OR section=?) AND due_date>=? AND due_date<=? ORDER BY due_date`, [s.grade, s.section || "", today, weekAhead]);
-    out.examsSoon = await db.all(`SELECT r.date, r.subject, r.start_time, e.name FROM exam_rows r JOIN exams e ON e.id=r.exam_id
-      WHERE r.grade=? AND r.date>=? AND r.date<=? ORDER BY r.date, r.start_time`, [s.grade, today, weekAhead]);
-    out.notices = await db.all(`SELECT title, pinned FROM notices WHERE grade IS NULL OR grade=? ORDER BY pinned DESC, created_at DESC LIMIT 4`, [s.grade]);
+    [out.periods, out.homeworkDue, out.examsSoon, out.notices] = await Promise.all([
+      ttDay === null ? [] : db.all("SELECT period,subject,teacher FROM timetable WHERE grade=? AND section=? AND day=? ORDER BY period", [s.grade, s.section || "", ttDay]),
+      db.all(`SELECT title,subject,due_date FROM homework WHERE grade=? AND (section='' OR section=?) AND due_date>=? AND due_date<=? ORDER BY due_date`, [s.grade, s.section || "", today, weekAhead]),
+      db.all(`SELECT r.date, r.subject, r.start_time, e.name FROM exam_rows r JOIN exams e ON e.id=r.exam_id
+      WHERE r.grade=? AND r.date>=? AND r.date<=? ORDER BY r.date, r.start_time`, [s.grade, today, weekAhead]),
+      db.all(`SELECT title, pinned FROM notices WHERE grade IS NULL OR grade=? ORDER BY pinned DESC, created_at DESC LIMIT 4`, [s.grade])
+    ]);
     return res.json(out);
   }
 
@@ -1731,22 +1758,31 @@ app.get("/api/today", auth, async (req, res) => {
       classes.forEach(c => bParams.push(c.grade, c.section));
     }
   }
-  if (out.birthdays === undefined) out.birthdays = await db.all(bSql, bParams);
-
-  const classList = classes || await db.all("SELECT grade,section FROM classes ORDER BY grade,section", []);
-  out.attendanceToday = await Promise.all(classList.map(async c => {
-    const total = (await db.get("SELECT COUNT(*) n FROM students WHERE active=1 AND (status IS NULL OR status='current') AND grade=? AND section=?", [c.grade, c.section])).n;
-    const marked = (await db.get(`SELECT COUNT(*) n FROM attendance a JOIN students s ON s.id=a.student_id
-      WHERE a.date=? AND s.grade=? AND s.section=?`, [today, c.grade, c.section])).n;
-    const absent = (await db.get(`SELECT COUNT(*) n FROM attendance a JOIN students s ON s.id=a.student_id
-      WHERE a.date=? AND a.status='absent' AND s.grade=? AND s.section=?`, [today, c.grade, c.section])).n;
-    return { grade: c.grade, section: c.section, total, marked, absent, taken: marked > 0 };
-  }));
-
-  out.examsSoon = await db.all(`SELECT r.date, r.grade, r.subject, e.name FROM exam_rows r JOIN exams e ON e.id=r.exam_id
-    WHERE r.date>=? AND r.date<=? ORDER BY r.date LIMIT 8`, [today, weekAhead]);
-  out.homeworkDue = await db.all(`SELECT title, grade, section, due_date FROM homework WHERE due_date>=? AND due_date<=? ORDER BY due_date LIMIT 8`, [today, weekAhead]);
-  out.notices = await db.all("SELECT title, pinned FROM notices ORDER BY pinned DESC, created_at DESC LIMIT 4", []);
+  const classListP = classes ? Promise.resolve(classes) : db.all("SELECT grade,section FROM classes ORDER BY grade,section", []);
+  const [birthdays, classList, totals, marks, examsSoon, homeworkDue, notices] = await Promise.all([
+    out.birthdays === undefined ? db.all(bSql, bParams) : out.birthdays,
+    classListP,
+    // per-class totals / marked / absent in 2 grouped queries instead of 3 per class
+    db.all("SELECT grade, section, COUNT(*) n FROM students WHERE active=1 AND (status IS NULL OR status='current') GROUP BY grade, section", []),
+    db.all(`SELECT s.grade, s.section, COUNT(*) marked, SUM(a.status='absent') absent FROM attendance a JOIN students s ON s.id=a.student_id
+      WHERE a.date=? GROUP BY s.grade, s.section`, [today]),
+    db.all(`SELECT r.date, r.grade, r.subject, e.name FROM exam_rows r JOIN exams e ON e.id=r.exam_id
+    WHERE r.date>=? AND r.date<=? ORDER BY r.date LIMIT 8`, [today, weekAhead]),
+    db.all(`SELECT title, grade, section, due_date FROM homework WHERE due_date>=? AND due_date<=? ORDER BY due_date LIMIT 8`, [today, weekAhead]),
+    db.all("SELECT title, pinned FROM notices ORDER BY pinned DESC, created_at DESC LIMIT 4", [])
+  ]);
+  out.birthdays = birthdays;
+  const key = (g, s) => g + "|" + (s || "");
+  const tMap = {}, mMap = {};
+  for (const r of totals) tMap[key(r.grade, r.section)] = Number(r.n);
+  for (const r of marks) mMap[key(r.grade, r.section)] = { marked: Number(r.marked), absent: Number(r.absent || 0) };
+  out.attendanceToday = classList.map(c => {
+    const k = key(c.grade, c.section), m = mMap[k] || { marked: 0, absent: 0 };
+    return { grade: c.grade, section: c.section, total: tMap[k] || 0, marked: m.marked, absent: m.absent, taken: m.marked > 0 };
+  });
+  out.examsSoon = examsSoon;
+  out.homeworkDue = homeworkDue;
+  out.notices = notices;
   res.json(out);
 });
 
@@ -1755,25 +1791,35 @@ app.get("/api/stats", auth, async (req, res) => {
     const classes = await classesForTeacher(req.user.id);
     let students = 0, reports = 0;
     const byGrade = [];
-    for (const c of classes) {
-      const cnt = (await db.get("SELECT COUNT(*) n FROM students WHERE active=1 AND grade=? AND section=?", [c.grade, c.section])).n;
+    const [counts, term] = await Promise.all([
+      Promise.all(classes.map(c => Promise.all([
+        db.get("SELECT COUNT(*) n FROM students WHERE active=1 AND grade=? AND section=?", [c.grade, c.section]),
+        db.get(`SELECT COUNT(*) n FROM reports r JOIN students s ON s.id=r.student_id
+        WHERE s.grade=? AND s.section=?`, [c.grade, c.section])
+      ]))),
+      getSetting("current_term")
+    ]);
+    classes.forEach((c, i) => {
+      const cnt = counts[i][0].n;
       students += cnt;
       byGrade.push({ grade: c.grade, section: c.section, c: cnt });
-      reports += (await db.get(`SELECT COUNT(*) n FROM reports r JOIN students s ON s.id=r.student_id
-        WHERE s.grade=? AND s.section=?`, [c.grade, c.section])).n;
-    }
-    return res.json({ students, reports, byGrade, classCount: classes.length, teacherCount: 0, term: await getSetting("current_term") || "", myClasses: classes });
+      reports += counts[i][1].n;
+    });
+    return res.json({ students, reports, byGrade, classCount: classes.length, teacherCount: 0, term: term || "", myClasses: classes });
   }
-  const students = (await db.get("SELECT COUNT(*) c FROM students WHERE active=1", [])).c;
-  const reports = (await db.get("SELECT COUNT(*) c FROM reports", [])).c;
-  const byGrade = await db.all("SELECT grade, COUNT(*) c FROM students WHERE active=1 GROUP BY grade ORDER BY grade", []);
-  const classCount = (await db.get("SELECT COUNT(*) c FROM classes", [])).c;
-  const teacherCount = (await db.get("SELECT COUNT(*) c FROM users WHERE role IN ('grade_teacher','subject_teacher')", [])).c;
   const term = await getSetting("current_term") || "";
-  const enteredThisTerm = (await db.get("SELECT COUNT(*) c FROM reports WHERE term=?", [term])).c;
-  const recent = await db.all(`SELECT s.name, s.grade, s.section, r.term, r.updated_at
+  const [st, rp, byGrade, cc, tc, et, recent] = await Promise.all([
+    db.get("SELECT COUNT(*) c FROM students WHERE active=1", []),
+    db.get("SELECT COUNT(*) c FROM reports", []),
+    db.all("SELECT grade, COUNT(*) c FROM students WHERE active=1 GROUP BY grade ORDER BY grade", []),
+    db.get("SELECT COUNT(*) c FROM classes", []),
+    db.get("SELECT COUNT(*) c FROM users WHERE role IN ('grade_teacher','subject_teacher')", []),
+    db.get("SELECT COUNT(*) c FROM reports WHERE term=?", [term]),
+    db.all(`SELECT s.name, s.grade, s.section, r.term, r.updated_at
     FROM reports r JOIN students s ON s.id=r.student_id WHERE s.active=1
-    ORDER BY r.updated_at DESC LIMIT 6`, []);
+    ORDER BY r.updated_at DESC LIMIT 6`, [])
+  ]);
+  const students = st.c, reports = rp.c, classCount = cc.c, teacherCount = tc.c, enteredThisTerm = et.c;
   res.json({ students, reports, byGrade, classCount, teacherCount, term, enteredThisTerm, recent });
 });
 

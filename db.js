@@ -13,6 +13,12 @@ const cfg = {
   connectionLimit: Number(process.env.DB_POOL || 8),
   charset: "utf8mb4",
   namedPlaceholders: false,
+  // Keep pooled TLS connections warm so requests don't pay a fresh
+  // connect + TLS handshake to the cloud database.
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
+  maxIdle: Number(process.env.DB_POOL || 8),
+  idleTimeout: 240000,
 };
 // Aiven requires TLS. With a CA cert (DB_CA) we verify strictly; without one
 // we still use TLS but don't reject Aiven's self-signed chain.

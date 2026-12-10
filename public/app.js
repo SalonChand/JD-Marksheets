@@ -98,7 +98,27 @@ const canManageClass = () => isAdmin() || isGradeTeacher();
 const canManageEca = () => isAdmin() || isEcaIncharge();
 
 const API_BASE = (typeof window !== "undefined" && window.JD_API_BASE) ? window.JD_API_BASE.replace(/\/$/, "") : "";
+// Rarely-changing GETs are reused for a short time (and identical in-flight
+// requests share one fetch). Any write (POST/PUT/DELETE) clears the cache.
+const API_CACHE = new Map();
+const API_CACHE_RULES = [[/^\/curriculum\//, 300000], [/^\/grade-scale$/, 600000], [/^\/settings$/, 120000],
+  [/^\/my-classes$/, 120000], [/^\/batches$/, 120000], [/^\/today$/, 45000], [/^\/guardian\/children$/, 30000]];
+function apiCacheTtl(path) { for (const [re, ttl] of API_CACHE_RULES) if (re.test(path)) return ttl; return 0; }
 async function api(path, opts = {}) {
+  const method = (opts.method || "GET").toUpperCase();
+  if (method !== "GET") API_CACHE.clear();
+  const ttl = method === "GET" ? apiCacheTtl(path) : 0;
+  if (ttl) {
+    const hit = API_CACHE.get(path);
+    if (hit && Date.now() - hit.t < ttl) return hit.p;
+    const p = apiFetch(path, opts);
+    API_CACHE.set(path, { t: Date.now(), p });
+    p.catch(() => API_CACHE.delete(path));
+    return p;
+  }
+  return apiFetch(path, opts);
+}
+async function apiFetch(path, opts = {}) {
   const res = await fetch(API_BASE + "/api" + path, {
     ...opts,
     headers: {
@@ -118,6 +138,7 @@ async function api(path, opts = {}) {
 }
 
 function logout() {
+  API_CACHE.clear();
   TOKEN = "";
   USER = null;
   localStorage.removeItem("jd_token");
@@ -390,10 +411,7 @@ async function viewDashboard() {
   if (isGuardian()) return viewGuardianHome();
   if (isStudent()) {
     const me = CONTEXT.student || {};
-    let hw = [];
-    try { hw = await api("/my/homework"); } catch {}
-    let t = null;
-    try { t = await api("/today"); } catch {}
+    let [hw, t] = await Promise.all([api("/my/homework").catch(() => []), api("/today").catch(() => null)]);
     const upcoming = hw.filter(h => !h.due_date || h.due_date >= new Date().toISOString().slice(0, 10)).slice(0, 4);
     $("#app").innerHTML = shell("dashboard", `
       <div class="page-head"><h1>Hi, ${esc((USER.name || "").split(" ")[0])}</h1></div>
@@ -445,9 +463,7 @@ async function viewDashboard() {
     return;
   }
   if (isSubjectTeacher()) {
-    let t = null;
-    try { t = await api("/today"); } catch {}
-    const mine = await api("/my-classes");
+    let [t, mine] = await Promise.all([api("/today").catch(() => null), api("/my-classes")]);
     const subs = mine.subjects || [];
     const byClass = {};
     for (const s of subs) {
@@ -473,9 +489,7 @@ async function viewDashboard() {
     return;
   }
 
-  const stats = await api("/stats");
-  let t = null;
-  try { t = await api("/today"); } catch {}
+  let [stats, t] = await Promise.all([api("/stats"), api("/today").catch(() => null)]);
   const totalStudents = stats.students;
   const hour = new Date().getHours();
   const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -526,10 +540,8 @@ async function viewStudents() {
   if (section) qs.set("section", section);
   qs.set("status", statusView);
   if (batch) qs.set("batch", batch);
-  let students = await api("/students?" + qs.toString());
+  let [students, batches] = await Promise.all([api("/students?" + qs.toString()), api("/batches").catch(() => [])]);
   if (q) students = students.filter(s => s.name.toLowerCase().includes(q));
-  let batches = [];
-  try { batches = await api("/batches"); } catch {}
   const admin = USER.role === "admin";
   const rows = students.map(s => `
     <tr data-id="${s.id}">
@@ -767,9 +779,10 @@ function openStudentModal(s) {
 
 async function viewMyResults() {
   if (!isStudent()) { location.hash = "#/dashboard"; return; }
-  const p = await api("/my/report");
+  const knownGrade = CONTEXT.student && CONTEXT.student.grade;
+  const [p, cur0] = await Promise.all([api("/my/report"), knownGrade ? api("/curriculum/" + knownGrade).catch(() => null) : null]);
   const s = p.student;
-  const cur = await api("/curriculum/" + s.grade).catch(() => null);
+  const cur = (cur0 && Number(knownGrade) === Number(s.grade)) ? cur0 : await api("/curriculum/" + s.grade).catch(() => null);
   const reportByTerm = {};
   for (const r of p.reports) reportByTerm[r.term] = r;
 
@@ -812,9 +825,13 @@ async function viewMyPrint() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const term = params.get("term") || SETTINGS.current_term || TERMS[0];
   const child = params.get("child");
-  const p = isGuardian() ? await api("/guardian/child/" + child + "/report") : await api("/my/report");
+  const knownGrade = isGuardian() ? null : (CONTEXT.student && CONTEXT.student.grade);
+  const [p, cur0] = await Promise.all([
+    isGuardian() ? api("/guardian/child/" + child + "/report") : api("/my/report"),
+    knownGrade ? api("/curriculum/" + knownGrade).catch(() => null) : null
+  ]);
   const s = p.student;
-  const cur = await api("/curriculum/" + s.grade);
+  const cur = (cur0 && Number(knownGrade) === Number(s.grade)) ? cur0 : await api("/curriculum/" + s.grade);
   const rep = p.reports.find(r => r.term === term);
   if (!rep) {
     $("#app").innerHTML = shell("myresults", `<div class="page-head"><h1>${esc(term)}</h1></div><div class="card"><p>This report has not been published yet.</p><a class="btn ghost" href="#/myresults">Back</a></div>`);
@@ -948,10 +965,10 @@ async function viewStudentProfile() {
       </div>`;
   }).join("");
 
-  let guardians = [];
-  if (canManageClass()) { try { guardians = await api("/students/" + s.id + "/guardians"); } catch {} }
-  let eca = [];
-  try { eca = await api("/students/" + s.id + "/eca"); } catch {}
+  const [guardians, eca] = await Promise.all([
+    canManageClass() ? api("/students/" + s.id + "/guardians").catch(() => []) : Promise.resolve([]),
+    api("/students/" + s.id + "/eca").catch(() => [])
+  ]);
   const infoRows = [
     ["Full name", s.name],
     ["Class", `Grade ${s.grade}${s.section ? " – " + s.section : ""}`],
@@ -1101,9 +1118,7 @@ async function viewMarks() {
   if (!isSubjectTeacher()) { const d = gtDefault(params); if (d) { params.set("grade", d.grade); params.set("section", d.section); } }
 
   if (isSubjectTeacher()) {
-    let t = null;
-    try { t = await api("/today"); } catch {}
-    const mine = await api("/my-classes");
+    let [t, mine] = await Promise.all([api("/today").catch(() => null), api("/my-classes")]);
     const subs = mine.subjects || [];
     const byClass = {};
     for (const s of subs) {
@@ -1112,8 +1127,9 @@ async function viewMarks() {
     }
     const groups = Object.values(byClass);
     let cards = "";
-    for (const g of groups) {
-      const rows = await api(`/reports/class/${g.grade}/${encodeURIComponent(term)}${g.section ? `?section=${encodeURIComponent(g.section)}` : ""}`);
+    const allRows = await Promise.all(groups.map(g => api(`/reports/class/${g.grade}/${encodeURIComponent(term)}${g.section ? `?section=${encodeURIComponent(g.section)}` : ""}`)));
+    for (const [gi, g] of groups.entries()) {
+      const rows = allRows[gi];
       cards += `<div class="card">
         <h2>Grade ${g.grade}${g.section ? " – " + esc(g.section) : ""} · ${esc(term)}</h2>
         <p style="color:var(--muted);font-size:13px">Your subjects: ${g.subjects.map(s => `<span class="pill">${esc(s)}</span>`).join(" ")} — enter grades for the whole class, then save once.</p>
@@ -1135,8 +1151,7 @@ async function viewMarks() {
   const section = params.get("section") || "";
   let listHtml = "";
   if (grade) {
-    const rows = await api(`/reports/class/${grade}/${encodeURIComponent(term)}${section ? `?section=${encodeURIComponent(section)}` : ""}`);
-    const cur = await api("/curriculum/" + grade).catch(() => null);
+    const [rows, cur] = await Promise.all([api(`/reports/class/${grade}/${encodeURIComponent(term)}${section ? `?section=${encodeURIComponent(section)}` : ""}`), api("/curriculum/" + grade).catch(() => null)]);
     const done = rows.filter(s => s.report).length;
     listHtml = rows.length ? `
       <div class="progress-line"><div class="bar"><span style="width:${rows.length ? Math.round(done / rows.length * 100) : 0}%"></span></div>
@@ -1202,19 +1217,16 @@ async function viewEntry() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
   const studentId = params.get("student");
   const term = params.get("term") || SETTINGS.current_term || TERMS[0];
-  const students = await api("/students");
+  const [students, existing] = await Promise.all([api("/students"), api(`/reports/${Number(studentId)}/${encodeURIComponent(term)}`).catch(() => null)]);
   const student = students.find(s => s.id === Number(studentId));
   if (!student) { location.hash = "#/marks"; return; }
   const fullCur = await api("/curriculum/" + student.grade);
-  const existing = await api(`/reports/${student.id}/${encodeURIComponent(term)}`);
   const data = existing ? existing.data : {};
   const back = `#/marks?grade=${student.grade}&section=${encodeURIComponent(student.section || "")}&term=${encodeURIComponent(term)}`;
 
   let allowedSubjects = null;
   if (isSubjectTeacher()) {
-    let t = null;
-    try { t = await api("/today"); } catch {}
-    const mine = await api("/my-classes");
+    let [t, mine] = await Promise.all([api("/today").catch(() => null), api("/my-classes")]);
     allowedSubjects = new Set((mine.subjects || [])
       .filter(s => s.grade === student.grade && s.section === (student.section || ""))
       .map(s => s.subject));
@@ -1644,18 +1656,16 @@ async function viewPrint() {
   const term = params.get("term") || SETTINGS.current_term || TERMS[0];
   let sheets = "";
   if (params.get("student")) {
-    const students = await api("/students");
+    const [students, rep] = await Promise.all([api("/students"), api(`/reports/${Number(params.get("student"))}/${encodeURIComponent(term)}`).catch(() => null)]);
     const student = students.find(s => s.id === Number(params.get("student")));
     if (!student) { location.hash = "#/marks"; return; }
     const cur = await api("/curriculum/" + student.grade);
-    const rep = await api(`/reports/${student.id}/${encodeURIComponent(term)}`);
     const data = rep ? rep.data : {};
     sheets = cur.type === "gpa" ? renderGpaSheets(student, term, cur, data) : renderDescriptiveSheets(student, term, cur, data);
   } else if (params.get("grade")) {
     const grade = params.get("grade");
     const only = params.get("only");
-    const cur = await api("/curriculum/" + grade);
-    let rows = await api(`/reports/class/${grade}/${encodeURIComponent(term)}${params.get("section") ? `?section=${encodeURIComponent(params.get("section"))}` : ""}`);
+    let [cur, rows] = await Promise.all([api("/curriculum/" + grade), api(`/reports/class/${grade}/${encodeURIComponent(term)}${params.get("section") ? `?section=${encodeURIComponent(params.get("section"))}` : ""}`)]);
     if (only === "entered") rows = rows.filter(s => s.report);
     sheets = rows.map(s => {
       const data = s.report || {};
@@ -1680,9 +1690,7 @@ async function viewAnalytics() {
 
   let myClasses = null;
   if (isSubjectTeacher()) {
-    let t = null;
-    try { t = await api("/today"); } catch {}
-    const mine = await api("/my-classes");
+    let [t, mine] = await Promise.all([api("/today").catch(() => null), api("/my-classes")]);
     const seen = {};
     (mine.subjects || []).forEach(s => { seen[s.grade + "|" + s.section] = { grade: s.grade, section: s.section }; });
     myClasses = Object.values(seen);
@@ -1816,8 +1824,7 @@ async function viewClasses() {
 
   let body = "";
   if (isAdmin()) {
-    const classes = await api("/classes");
-    const users = await api("/users");
+    const [classes, users] = await Promise.all([api("/classes"), api("/users")]);
     const gradeTeachers = users.filter(u => u.role === "grade_teacher" || u.role === "admin");
     const rows = classes.map(c => `
       <tr data-id="${c.id}" data-grade="${c.grade}" data-section="${esc(c.section)}">
@@ -2430,16 +2437,12 @@ async function viewHomework() {
   const canPost = isAdmin() || isGradeTeacher() || isSubjectTeacher();
 
   const formGrade = grade || "1";
-  let subjectOptions = "";
-  try {
-    const cur = await api("/curriculum/" + formGrade);
-    subjectOptions = cur.subjects.map(s => `<option>${esc(s.name)}</option>`).join("");
-  } catch {}
-
   const qs = [];
   if (grade) qs.push("grade=" + grade);
   if (section) qs.push("section=" + encodeURIComponent(section));
-  const list = await api("/homework" + (qs.length ? "?" + qs.join("&") : ""));
+  const [hwCur, list] = await Promise.all([api("/curriculum/" + formGrade).catch(() => null), api("/homework" + (qs.length ? "?" + qs.join("&") : ""))]);
+  let subjectOptions = "";
+  try { subjectOptions = hwCur.subjects.map(s => `<option>${esc(s.name)}</option>`).join(""); } catch {}
 
   const cards = list.map(h => {
     const overdue = h.due_date && h.due_date < new Date().toISOString().slice(0, 10);
@@ -2996,8 +2999,7 @@ async function viewCurriculum() {
 }
 
 async function viewGuardianLeave() {
-  const kids = await api("/guardian/children").catch(() => []);
-  const list = await api("/leave").catch(() => []);
+  const [kids, list] = await Promise.all([api("/guardian/children").catch(() => []), api("/leave").catch(() => [])]);
   const today = new Date().toISOString().slice(0, 10);
   const badge = st => st === "approved" ? '<span class="badge done">Approved</span>' : st === "declined" ? '<span class="badge" style="background:#f7e5e2;color:#a03427">Declined</span>' : '<span class="badge empty">Pending</span>';
   $("#app").innerHTML = shell("gleave", `
@@ -3268,9 +3270,8 @@ function gSwitcher(children, sel, route) {
 }
 
 async function viewGuardianHome() {
-  const children = await gChildren();
-  let notices = [];
-  try { notices = (await api("/notices")).slice(0, 4); } catch {}
+  const [children, allNotices] = await Promise.all([gChildren(), api("/notices").catch(() => [])]);
+  const notices = (allNotices || []).slice(0, 4);
   const cards = children.map(c => {
     const att = c.attendanceToday;
     const badge = att === "present" ? `<span class="badge done">Present today</span>`
@@ -3300,8 +3301,7 @@ async function viewGResults() {
   const children = await gChildren();
   if (!children.length) return viewGuardianHome();
   const sel = gPickChild(children);
-  const p = await api("/guardian/child/" + sel.id + "/report");
-  const cur = await api("/curriculum/" + sel.grade).catch(() => null);
+  const [p, cur] = await Promise.all([api("/guardian/child/" + sel.id + "/report"), api("/curriculum/" + sel.grade).catch(() => null)]);
   const byTerm = {};
   for (const r of p.reports) byTerm[r.term] = r;
   const cards = TERMS.map(term => {
@@ -3448,11 +3448,11 @@ async function render() {
   if (route !== "print") setPrintMode(false);
   if (TOKEN && !USER) {
     try {
-      const me = await api("/me");
+      const [me, settings, scale] = await Promise.all([api("/me"), api("/settings"), api("/grade-scale")]);
       USER = me.user;
       CONTEXT = me.context || { role: USER.role };
-      SETTINGS = await api("/settings");
-      SCALE = await api("/grade-scale");
+      SETTINGS = settings;
+      SCALE = scale;
     } catch {
       return;
     }
