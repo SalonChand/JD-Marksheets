@@ -490,6 +490,15 @@ app.get("/api/students", auth, async (req, res) => {
   if (grade) { sql += " AND grade=?"; params.push(Number(grade)); }
   if (section) { sql += " AND section=?"; params.push(String(section).toUpperCase()); }
   if (batch) { sql += " AND batch=?"; params.push(String(batch)); }
+  if (req.user.role === "eca_incharge" || req.user.role === "eca_instructor") {
+    return res.status(403).json({ error: "Not allowed" });
+  }
+  if (req.user.role === "subject_teacher") {
+    const keys = [...new Set((await subjectsForTeacher(req.user.id)).map(x => x.grade + "|" + (x.section || "")))];
+    if (!keys.length) return res.json([]);
+    sql += " AND (" + keys.map(() => "(grade=? AND section=?)").join(" OR ") + ")";
+    keys.forEach(k => { const [g, sec] = k.split("|"); params.push(Number(g), sec); });
+  }
   if (req.user.role === "grade_teacher") {
     const classes = await classesForTeacher(req.user.id);
     if (!classes.length) return res.json([]);
@@ -1258,11 +1267,16 @@ app.get("/api/eca/activities", auth, async (req, res) => {
   } else {
     return res.status(403).json({ error: "Not allowed" });
   }
-  res.json(await Promise.all(acts.map(async a => ({
-    ...a,
-    students: (await db.get("SELECT COUNT(*) c FROM eca_enrollment WHERE activity_id=?", [a.id])).c,
-    instructors: await db.all(`SELECT u.id,u.name,u.email FROM eca_instructors i JOIN users u ON u.id=i.user_id WHERE i.activity_id=?`, [a.id])
-  }))));
+  if (!acts.length) return res.json([]);
+  const ids = acts.map(a => a.id), ph = ids.map(() => "?").join(",");
+  const [counts, instr] = await Promise.all([
+    db.all(`SELECT activity_id, COUNT(*) c FROM eca_enrollment WHERE activity_id IN (${ph}) GROUP BY activity_id`, ids),
+    db.all(`SELECT i.activity_id, u.id, u.name, u.email FROM eca_instructors i JOIN users u ON u.id=i.user_id WHERE i.activity_id IN (${ph}) ORDER BY u.name`, ids)
+  ]);
+  const cMap = {}, iMap = {};
+  for (const r of counts) cMap[r.activity_id] = Number(r.c);
+  for (const r of instr) (iMap[r.activity_id] = iMap[r.activity_id] || []).push({ id: r.id, name: r.name, email: r.email });
+  res.json(acts.map(a => ({ ...a, students: cMap[a.id] || 0, instructors: iMap[a.id] || [] })));
 });
 
 app.post("/api/eca/activities", auth, ecaManageOnly, async (req, res) => {
@@ -1307,9 +1321,7 @@ app.get("/api/eca/students", auth, async (req, res) => {
   const params = [];
   if (grade) { sql += " AND grade=?"; params.push(Number(grade)); }
   sql += " ORDER BY grade, section, roll, name";
-  const rows = await db.all(sql, params);
-  
-  res.json(await attachGuardians(rows));
+  res.json(await db.all(sql, params));
 });
 
 app.post("/api/eca/activities/:id/instructors", auth, ecaManageOnly, async (req, res) => {
@@ -1360,10 +1372,12 @@ app.put("/api/eca/activities/:id/grade/:studentId", auth, async (req, res) => {
   res.json({ ok: true });
 });
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 app.get("/api/eca/activities/:id/attendance/:date", auth, async (req, res) => {
   const id = Number(req.params.id);
   if (!await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const date = req.params.date;
+  if (!ISO_DATE.test(date)) return res.status(400).json({ error: "Invalid date" });
   const students = await db.all(`SELECT s.id,s.name,s.grade,s.section,s.roll FROM eca_enrollment e JOIN students s ON s.id=e.student_id
     WHERE e.activity_id=? AND s.active=1 ORDER BY s.grade,s.section,s.roll,s.name`, [id]);
   const marks = {};
@@ -1375,11 +1389,12 @@ app.put("/api/eca/activities/:id/attendance/:date", auth, async (req, res) => {
   const id = Number(req.params.id);
   if (!await canAccessActivity(req.user, id)) return res.status(403).json({ error: "Not your activity" });
   const date = req.params.date;
+  if (!ISO_DATE.test(date)) return res.status(400).json({ error: "Invalid date" });
   const marks = (req.body && req.body.marks) || {};
-  
-  
+  const enrolled = new Set((await db.all("SELECT student_id FROM eca_enrollment WHERE activity_id=?", [id])).map(r => String(r.student_id)));
   let n = 0;
   for (const sid of Object.keys(marks)) {
+    if (!enrolled.has(String(Number(sid)))) continue;
     const st = marks[sid];
     if (st === "present" || st === "absent") { await db.run("INSERT INTO eca_attendance(activity_id,student_id,date,status) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE status=VALUES(status)", [id, Number(sid), date, st]); n++; }
     else await db.run("DELETE FROM eca_attendance WHERE activity_id=? AND student_id=? AND date=?", [id, Number(sid), date]);

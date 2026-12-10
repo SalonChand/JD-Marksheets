@@ -2238,8 +2238,8 @@ async function viewEca() {
     };
     $$(".del-act").forEach(b => b.onclick = async () => {
       if (!confirm("Remove this activity and all its enrollments?")) return;
-      await api("/eca/activities/" + b.dataset.id, { method: "DELETE" });
-      render();
+      try { await api("/eca/activities/" + b.dataset.id, { method: "DELETE" }); render(); }
+      catch (err) { $("#eca-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
     });
   }
 }
@@ -2255,15 +2255,21 @@ async function viewEcaActivity() {
     $("#app").innerHTML = shell("eca", `<div class="page-head"><h1>Activity</h1></div><div class="card"><div class="msg err">${esc(err.message)}</div></div>`);
     mountShell(); return;
   }
-  const tab = params.get("tab") || "students";
+  const canEdit = act.canManage || isEcaInstructor();
+  const tab = canEdit ? (params.get("tab") || "students") : "students";
 
-  const enrolledRows = act.students.map(s => `
+  const enrolledRows = act.students.map(s => canEdit ? `
     <tr data-id="${s.id}">
       <td>${esc(s.name)}</td><td>Grade ${s.grade}${s.section ? " – " + esc(s.section) : ""}</td>
       <td><input class="eca-grade" data-id="${s.id}" value="${esc(s.grade_val || "")}" placeholder="Grade" style="width:80px"></td>
       <td><input class="eca-remark" data-id="${s.id}" value="${esc(s.remarks || "")}" placeholder="Remark"></td>
       <td class="r"><button class="btn ghost sm save-grade" data-id="${s.id}">Save</button>
         <button class="btn danger sm unenroll" data-id="${s.id}">Remove</button></td>
+    </tr>` : `
+    <tr data-id="${s.id}">
+      <td>${esc(s.name)}</td><td>Grade ${s.grade}${s.section ? " – " + esc(s.section) : ""}</td>
+      <td>${s.grade_val ? `<b>${esc(s.grade_val)}</b>` : `<span class="muted">—</span>`}</td>
+      <td>${esc(s.remarks || "")}</td><td></td>
     </tr>`).join("");
 
   const instrRows = (act.instructors || []).map(i => `
@@ -2314,10 +2320,10 @@ async function viewEcaActivity() {
           <div class="shrink"><button class="btn" type="submit" style="margin-bottom:13px">Add</button></div>
         </div></form></details>` : ""}
     </div>
-    <div class="seg-tabs">
+    ${canEdit ? `<div class="seg-tabs">
       <a class="${tab === "students" ? "active" : ""}" href="#/activity?id=${id}">Students & grades</a>
       <a class="${tab === "attendance" ? "active" : ""}" href="#/activity?id=${id}&tab=attendance">Attendance</a>
-    </div>
+    </div>` : ""}
     <div id="td-msg"></div>
     ${tabContent}`);
   mountShell();
@@ -2332,16 +2338,19 @@ async function viewEcaActivity() {
       } catch (err) { $("#td-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
     };
     $$(".del-instr").forEach(b => b.onclick = async () => {
-      if (!confirm("Remove this instructor?")) return;
-      await api(`/eca/activities/${id}/instructors/${b.dataset.id}`, { method: "DELETE" });
-      render();
+      if (!confirm("Remove this instructor from the activity? If they have no other activity, their login is deleted too.")) return;
+      try { await api(`/eca/activities/${id}/instructors/${b.dataset.id}`, { method: "DELETE" }); render(); }
+      catch (err) { $("#td-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
     });
   }
 
   if (tab === "attendance") {
     const loadAtt = async () => {
       const date = $("#eca-att-date").value;
-      const data = await api(`/eca/activities/${id}/attendance/${date}`);
+      if (!date) return;
+      let data;
+      try { data = await api(`/eca/activities/${id}/attendance/${date}`); }
+      catch (err) { $("#eca-att-body").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; return; }
       if (!data.students.length) { $("#eca-att-body").innerHTML = `<p class="muted">No students enrolled.</p>`; return; }
       $("#eca-att-body").innerHTML = `
         <table class="list att-table"><thead><tr><th>Name</th><th>Class</th><th style="width:240px">Status</th></tr></thead><tbody>
@@ -2361,11 +2370,14 @@ async function viewEcaActivity() {
       $("#save-eca-att").onclick = async () => {
         const marks = {};
         $$("#eca-att-body tr[data-id]").forEach(tr => { marks[tr.dataset.id] = $(".att-toggle", tr).dataset.status; });
-        const r = await api(`/eca/activities/${id}/attendance/${date}`, { method: "PUT", body: { marks } });
-        $("#eca-att-msg").innerHTML = `<span class="msg ok" style="display:inline-block">Saved.</span>`;
+        try {
+          await api(`/eca/activities/${id}/attendance/${date}`, { method: "PUT", body: { marks } });
+          $("#eca-att-msg").innerHTML = `<span class="msg ok" style="display:inline-block">Saved for ${esc(date)}.</span>`;
+        } catch (err) { $("#eca-att-msg").innerHTML = `<span class="msg err" style="display:inline-block">${esc(err.message)}</span>`; }
       };
     };
     $("#load-att").onclick = loadAtt;
+    $("#eca-att-date").onchange = loadAtt;
     loadAtt();
     return;
   }
@@ -2375,14 +2387,16 @@ async function viewEcaActivity() {
     const sid = b.dataset.id;
     const grade_val = $(`.eca-grade[data-id="${sid}"]`).value;
     const remarks = $(`.eca-remark[data-id="${sid}"]`).value;
-    await api(`/eca/activities/${id}/grade/${sid}`, { method: "PUT", body: { grade_val, remarks } });
-    b.textContent = "Saved";
-    setTimeout(() => { b.textContent = "Save"; }, 1200);
+    try {
+      await api(`/eca/activities/${id}/grade/${sid}`, { method: "PUT", body: { grade_val, remarks } });
+      b.textContent = "Saved";
+      setTimeout(() => { b.textContent = "Save"; }, 1200);
+    } catch (err) { $("#td-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
   });
   $$(".unenroll").forEach(b => b.onclick = async () => {
     if (!confirm("Remove this student from the activity?")) return;
-    await api(`/eca/activities/${id}/enroll/${b.dataset.id}`, { method: "DELETE" });
-    render();
+    try { await api(`/eca/activities/${id}/enroll/${b.dataset.id}`, { method: "DELETE" }); render(); }
+    catch (err) { $("#td-msg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
   });
 
   if (!act.canManage || !$("#enroll-grade")) return;
@@ -2402,9 +2416,11 @@ async function viewEcaActivity() {
   $("#enroll-go").onclick = async () => {
     const ids = $$(".enroll-pick").filter(c => c.checked).map(c => Number(c.value));
     if (!ids.length) return;
-    const r = await api(`/eca/activities/${id}/enroll`, { method: "POST", body: { studentIds: ids } });
-    $("#enroll-msg").innerHTML = `<span class="msg ok" style="display:inline-block">Added ${r.enrolled}.</span>`;
-    render();
+    try {
+      const r = await api(`/eca/activities/${id}/enroll`, { method: "POST", body: { studentIds: ids } });
+      $("#enroll-msg").innerHTML = `<span class="msg ok" style="display:inline-block">Added ${r.enrolled}.</span>`;
+      render();
+    } catch (err) { $("#enroll-msg").innerHTML = `<span class="msg err" style="display:inline-block">${esc(err.message)}</span>`; }
   };
 }
 
