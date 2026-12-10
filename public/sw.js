@@ -1,4 +1,4 @@
-const CACHE = "jd-marksheet-v69";
+const CACHE = "jd-marksheet-v70";
 const SHELL = [
   "/", "/index.html", "/styles.css", "/fonts.css", "/app.js",
   "/logo.png", "/manifest.json",

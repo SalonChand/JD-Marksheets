@@ -297,7 +297,7 @@ function gradeSelect(name, value, opts = GRADES) {
 }
 
 async function viewLogin() {
-  document.body.classList.remove("print-mode");
+  setPrintMode(false);
   $("#app").innerHTML = `
   <div class="login-wrap">
     <div class="login-card">
@@ -821,35 +821,54 @@ async function viewMyPrint() {
     mountShell(); return;
   }
   const sheets = cur.type === "gpa" ? renderGpaSheets(s, term, cur, rep.data) : renderDescriptiveSheets(s, term, cur, rep.data);
-  document.body.classList.add("print-mode");
+  setPrintMode(true);
   $("#app").innerHTML = `
     <div id="print-scale">${sheets}</div>
-    <div class="printbar">
-      <button class="btn ghost" onclick="location.hash=isGuardian()?'#/gresults':'#/myresults'">Back</button>
-      <button class="btn gold" onclick="window.print()">Print / Save PDF</button>
-    </div>`;
+    ${printBar("location.hash=isGuardian()?'#/gresults':'#/myresults'")}`;
   fitPrintScale();
 }
 
-function fitPrintScale() {
-  const fit = () => {
-    const wrap = document.getElementById("print-scale");
-    if (!wrap) return;
-    const sheetEl = wrap.querySelector(".sheet");
-    if (!sheetEl) return;
-    const avail = document.documentElement.clientWidth - 24;
-    const sheetW = sheetEl.getBoundingClientRect().width / (wrap._scale || 1);
-    if (window.innerWidth <= 860 && sheetW > avail) {
-      const scale = avail / sheetW;
-      wrap._scale = scale;
-      wrap.style.transform = `scale(${scale})`;
-      wrap.style.transformOrigin = "top center";
-      wrap.style.width = (100 / scale) + "%";
-      wrap.style.marginLeft = ((scale - 1) * 50) + "%";
-    }
-  };
-  fit();
+let PRINT_ZOOM = 1;
+const VP_APP = "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no";
+const VP_PRINT = "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5, viewport-fit=cover, user-scalable=yes";
+// Report/print views become a normal scrolling page with pinch-zoom allowed;
+// the rest of the app keeps its locked, fixed-shell layout.
+function setPrintMode(on) {
+  const was = document.body.classList.contains("print-mode");
+  document.body.classList.toggle("print-mode", on);
+  document.documentElement.classList.toggle("print-mode", on);
+  const vp = document.querySelector('meta[name="viewport"]');
+  if (vp) vp.setAttribute("content", on ? VP_PRINT : VP_APP);
+  if (on && !was) PRINT_ZOOM = 1;
 }
+function printBar(backJs) {
+  return `<div class="printbar">
+      <button class="btn ghost" onclick="${backJs}">Back</button>
+      <button class="btn ghost zbtn" onclick="zoomPrint(-1)" aria-label="Zoom out">&minus;</button>
+      <button class="btn ghost zbtn" onclick="zoomPrint(1)" aria-label="Zoom in">+</button>
+      <button class="btn gold" onclick="window.print()">Print / Save PDF</button>
+    </div>`;
+}
+function zoomPrint(dir) {
+  PRINT_ZOOM = Math.min(3, Math.max(0.6, PRINT_ZOOM * (dir > 0 ? 1.25 : 0.8)));
+  if (Math.abs(PRINT_ZOOM - 1) < 0.05) PRINT_ZOOM = 1;
+  fitPrintScale();
+}
+// Fit the Letter-width sheets to narrow screens, times the user's zoom.
+// Uses CSS zoom (shrinks layout too, so scrolling height is correct).
+function fitPrintScale() {
+  const wrap = document.getElementById("print-scale");
+  if (!wrap) return;
+  const sheetEl = wrap.querySelector(".sheet");
+  if (!sheetEl) return;
+  wrap.style.zoom = "";
+  const natural = sheetEl.offsetWidth;
+  const avail = document.documentElement.clientWidth - 24;
+  const fit = natural > avail ? avail / natural : 1;
+  const scale = fit * PRINT_ZOOM;
+  wrap.style.zoom = Math.abs(scale - 1) < 0.01 ? "" : String(scale);
+}
+window.addEventListener("resize", () => { if (document.body.classList.contains("print-mode")) fitPrintScale(); });
 
 async function viewStudentProfile() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -1605,38 +1624,12 @@ async function viewPrint() {
     }).join("");
     if (!sheets) sheets = `<div class="sheet"><p>No matching students to print.</p></div>`;
   }
-  document.body.classList.add("print-mode");
+  setPrintMode(true);
   $("#app").innerHTML = `
     <div id="print-scale">${sheets}</div>
-    <div class="printbar">
-      <button class="btn ghost" onclick="history.back()">Back</button>
-      <button class="btn gold" onclick="window.print()">Print / Save PDF</button>
-    </div>`;
+    ${printBar("history.back()")}`;
 
-  // On narrow screens, scale the Letter-width sheets down to fit the viewport for preview.
-  const fitSheets = () => {
-    const wrap = $("#print-scale");
-    if (!wrap) return;
-    const sheetEl = wrap.querySelector(".sheet");
-    if (!sheetEl) return;
-    const avail = document.documentElement.clientWidth - 24;
-    const sheetW = sheetEl.getBoundingClientRect().width / (wrap._scale || 1);
-    if (window.innerWidth <= 860 && sheetW > avail) {
-      const scale = avail / sheetW;
-      wrap._scale = scale;
-      wrap.style.transform = `scale(${scale})`;
-      wrap.style.transformOrigin = "top center";
-      wrap.style.width = (100 / scale) + "%";
-      wrap.style.marginLeft = ((scale - 1) * 50) + "%";
-    } else {
-      wrap._scale = 1;
-      wrap.style.transform = "";
-      wrap.style.width = "";
-      wrap.style.marginLeft = "";
-    }
-  };
-  fitSheets();
-  window.addEventListener("resize", fitSheets, { once: true });
+  fitPrintScale();
 }
 
 async function viewAnalytics() {
@@ -2554,7 +2547,7 @@ async function viewExam() {
       <table class="ex-print"><thead><tr><th>Date</th><th>Time</th><th>Subject</th></tr></thead><tbody>
       ${byGrade[g].map(r => `<tr><td>${esc(r.date || "")}</td><td>${esc(r.start_time || "")}${r.end_time ? " – " + esc(r.end_time) : ""}</td><td>${esc(r.subject || "")}</td></tr>`).join("")}
       </tbody></table>`).join("");
-    document.body.classList.add("print-mode");
+    setPrintMode(true);
     $("#app").innerHTML = `
       <div id="print-scale"><div class="sheet exam-sheet">
         <div class="dochead" style="text-align:center;margin-bottom:8px">
@@ -2564,10 +2557,8 @@ async function viewExam() {
         <div class="rptband" style="background:#570000;color:#fff;text-align:center;font-weight:700;padding:4px;margin:6px 0">${esc(exam.name)}${exam.term ? " — " + esc(exam.term) : ""}</div>
         ${sections || "<p>No papers scheduled.</p>"}
       </div></div>
-      <div class="printbar">
-        <button class="btn ghost" onclick="location.hash='#/exam?id=${id}'">Back</button>
-        <button class="btn gold" onclick="window.print()">Print / Save PDF</button>
-      </div>`;
+      ${printBar("location.hash='#/exam?id=" + id + "'")}`;
+    fitPrintScale();
     return;
   }
 
@@ -3415,7 +3406,7 @@ const ROUTES = {
 async function render() {
   const route = (location.hash.slice(2).split("?")[0] || "").split("/")[0] || "dashboard";
   if (!TOKEN && route !== "login") { location.hash = "#/login"; return; }
-  if (route !== "print") document.body.classList.remove("print-mode");
+  if (route !== "print") setPrintMode(false);
   if (TOKEN && !USER) {
     try {
       const me = await api("/me");
