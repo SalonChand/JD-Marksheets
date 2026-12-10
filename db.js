@@ -22,7 +22,10 @@ const cfg = {
 };
 // Aiven requires TLS. With a CA cert (DB_CA) we verify strictly; without one
 // we still use TLS but don't reject Aiven's self-signed chain.
-if (process.env.DB_SSL === "1" || process.env.DB_CA) {
+// DB_SSL=verify (TiDB Cloud etc.): TLS verified against the system CAs.
+if (process.env.DB_SSL === "verify") {
+  cfg.ssl = { minVersion: "TLSv1.2", rejectUnauthorized: true };
+} else if (process.env.DB_SSL === "1" || process.env.DB_CA) {
   cfg.ssl = process.env.DB_CA
     ? { ca: process.env.DB_CA, rejectUnauthorized: true }
     : { rejectUnauthorized: false };
