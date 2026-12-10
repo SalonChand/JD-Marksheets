@@ -830,15 +830,15 @@ async function viewMyPrint() {
 
 let PRINT_ZOOM = 1;
 const VP_APP = "width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no";
-const VP_PRINT = "width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5, viewport-fit=cover, user-scalable=yes";
-// Report/print views become a normal scrolling page with pinch-zoom allowed;
-// the rest of the app keeps its locked, fixed-shell layout.
+// Report/print views become a normal scrolling page. The browser's own zoom
+// stays OFF everywhere (native zoom is what makes iPhone Safari auto-inflate
+// random rows of text); pinch-zoom on reports is handled by our own code below.
 function setPrintMode(on) {
   const was = document.body.classList.contains("print-mode");
   document.body.classList.toggle("print-mode", on);
   document.documentElement.classList.toggle("print-mode", on);
   const vp = document.querySelector('meta[name="viewport"]');
-  if (vp) vp.setAttribute("content", on ? VP_PRINT : VP_APP);
+  if (vp && vp.getAttribute("content") !== VP_APP) vp.setAttribute("content", VP_APP);
   if (on && !was) PRINT_ZOOM = 1;
 }
 function printBar(backJs) {
@@ -849,10 +849,24 @@ function printBar(backJs) {
       <button class="btn gold" onclick="window.print()">Print / Save PDF</button>
     </div>`;
 }
+const ZMIN = 0.6, ZMAX = 4;
 function zoomPrint(dir) {
-  PRINT_ZOOM = Math.min(3, Math.max(0.6, PRINT_ZOOM * (dir > 0 ? 1.25 : 0.8)));
-  if (Math.abs(PRINT_ZOOM - 1) < 0.05) PRINT_ZOOM = 1;
+  setPrintZoom(PRINT_ZOOM * (dir > 0 ? 1.25 : 0.8), innerWidth / 2, innerHeight / 2);
+}
+// Change zoom while keeping the point under (cx, cy) in place on screen.
+function setPrintZoom(z, cx, cy) {
+  const wrap = document.getElementById("print-scale");
+  if (!wrap) return;
+  const before = Number(wrap.style.zoom) || 1;
+  z = Math.min(ZMAX, Math.max(ZMIN, z));
+  if (Math.abs(z - 1) < 0.04) z = 1;
+  const r = wrap.getBoundingClientRect();
+  const px = (cx - r.left) / before, py = (cy - r.top) / before;
+  PRINT_ZOOM = z;
   fitPrintScale();
+  const after = Number(wrap.style.zoom) || 1;
+  const r2 = wrap.getBoundingClientRect();
+  window.scrollBy(r2.left + px * after - cx, r2.top + py * after - cy);
 }
 // Fit the Letter-width sheets to narrow screens, times the user's zoom.
 // Uses CSS zoom (shrinks layout too, so scrolling height is correct).
@@ -869,6 +883,31 @@ function fitPrintScale() {
   wrap.style.zoom = Math.abs(scale - 1) < 0.01 ? "" : String(scale);
 }
 window.addEventListener("resize", () => { if (document.body.classList.contains("print-mode")) fitPrintScale(); });
+// Two-finger pinch on report pages -> our zoom (native zoom stays blocked).
+(function () {
+  let pinch = null, raf = 0, pending = null;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const mid = t => [(t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2];
+  document.addEventListener("touchstart", e => {
+    if (!document.body.classList.contains("print-mode") || e.touches.length !== 2) return;
+    pinch = { d: dist(e.touches), z: PRINT_ZOOM };
+  }, { passive: true });
+  document.addEventListener("touchmove", e => {
+    if (!document.body.classList.contains("print-mode")) return;
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      if (!pinch) pinch = { d: dist(e.touches), z: PRINT_ZOOM };
+      const [cx, cy] = mid(e.touches);
+      pending = [pinch.z * dist(e.touches) / pinch.d, cx, cy];
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (pending) setPrintZoom(...pending); pending = null; });
+    }
+  }, { passive: false });
+  document.addEventListener("touchend", e => { if (e.touches.length < 2) pinch = null; }, { passive: true });
+  // Old iOS Safari: block its own gesture zoom on reports.
+  ["gesturestart", "gesturechange"].forEach(t => document.addEventListener(t, e => {
+    if (document.body.classList.contains("print-mode")) e.preventDefault();
+  }, { passive: false }));
+})();
 
 async function viewStudentProfile() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");

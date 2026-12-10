@@ -1,6 +1,8 @@
 /* Stop iOS/Android from auto-inflating text (it enlarged random report rows). */
 html { -webkit-text-size-adjust: 100%; -moz-text-size-adjust: 100%; text-size-adjust: 100%; }
 .sheet, .sheet * { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Extra guard: WebKit/Chrome never auto-boost text inside an element with a max-height set. */
+.sheet, .sheet * { max-height: 1000000px; }
 
 :root {
   --brown: #944e25;
@@ -580,14 +582,14 @@ html.print-mode {
   height: auto !important;
   overflow: auto !important;
   overscroll-behavior: auto;
-  touch-action: auto;
+  touch-action: pan-x pan-y; /* scroll yes, native pinch/double-tap zoom no */
 }
 html.print-mode body {
   height: auto !important;
   max-width: none !important;
   overflow: visible !important;
   overscroll-behavior: auto;
-  touch-action: auto;
+  touch-action: pan-x pan-y;
 }
 body.print-mode #app {
   position: static !important;
