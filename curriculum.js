@@ -6,77 +6,124 @@ const ART = ["Analyzes elements of art within their creation","Demonstrates grow
 const SPANISH = ["Can count in the given language","Can read letters/words","Is good at basic communication"];
 const NEWARI = ["Can answer basic questions in this language","Can read and write common words","Has basic Knowledge of Newari culture and tradition"];
 
-const NEPALI_GR1 = ["क–ज्ञ सम्म र अ–अः सम्म राम्रोसँग लेख्न, पढ्न र भन्न सक्छन् ।","छलफलका माध्यमबाट आफ्नो मनका कुरा स्पष्टसँग उच्चारण गरी व्यक्त गर्न सक्छन् ।","वाक्यहरू बोल्दा सही चिन्ह, उचित मात्रा आदिको प्रयोग गरी नेपाली भाषा शुद्धसँग बोल्ने अभ्यास गर्छन् ।","सरल प्रश्न–उत्तर लेख्न सक्छन् ।","सरल वाक्यमा भनिएका कुरा सुनेर ठिक र बेठिक छुट्याउन सक्छन् ।","सरल शब्द भएका वाक्य पढ्न सक्छन् ।"];
-const NEPALI_GR2 = ["नेपाली भाषामा भनिएका सरल प्रकारका निर्देशनहरू सुनेर गर्न सक्छन् ।","नेपाली व्याकरण सम्बन्धी साधारण ज्ञान राख्छन् ।","मनका कुरा व्यक्त गर्न सक्छन् ।","सरल नेपाली भाषामा लेखिएका सूचना, समाचार, कथा, साहित्य आदि पढेर आशय बुझ्न सक्छन् ।","सरल प्रश्न उत्तर लेख्न सक्छन् ।","सरल शब्द र वाक्य भएका पाठ्यपुस्तक पढ्न सक्छन् ।"];
-const NEPALI_GR3 = ["आफूले पढेका, सुनेका, देखेका कुराहरू स–विस्तार हस्त लेखन गर्न सक्छन् ।","प्रश्न उत्तर तथा सम्बन्धित विषयमा विचार प्रस्तुत गर्न सक्छन् ।","मात्रा चिन्हको सही उच्चारण गर्दै सही हिज्जे मिलाएर पढ्न सक्छन् ।","वाक्य रचना गर्दा शुद्ध नेपाली व्याकरण प्रयोग गर्न सक्छन् ।","विभिन्न प्रकारका निर्देशनहरू सुनेर गर्न र गराउन सक्छन् ।","शुद्धसँग नेपालीमा बोल्न सक्छन् ।","सरल नेपाली व्याकरण गर्न सक्छन् ।","सरल विषय वस्तुका बारेमा छोटो लिखित रचना तयार पार्न सक्छन् ।","सूचना तथा प्रविधिको जानकारी राख्छन् ।","सूचना, समाचार, कथा, साहित्य आदि पढेर आशय बुझ्न सक्छन् ।"];
+// ---------------------------------------------------------------------------
+// Grades 1–3: descriptive progress reports, exactly as the school's sample
+// marksheets (Sample_Marksheet_Gr_I/II/III_Final.pdf, Dec 2026). Outcomes are
+// listed in the same order as on the printed sheet. `layout` gives the two
+// columns of page 1 and page 2.
+// ---------------------------------------------------------------------------
+const JR_LEARNER = ["Interested in learning","Listens attentively","Works well with other children","Works well independently","Keeps trying even when tasks are difficult","Presents work carefully and neatly","Follows instructions well"];
+const JR_SOCIAL_EMOTIONAL = ["Is happy at school","Behaves well in class","Mixes well with other children","Is sensitive to others’ feelings","Behaves well in the playground","Manages and expresses own feelings well"];
+const JR_PE = ["Participates willingly in physical activities","Understands and follows the rules of the games","Demonstrates skills in movement activities","Has gross motor skills/manipulative skills","Has stamina and agility"];
+const JR_MUSIC = ["Shows interest in learning music","Has a correct ‘ear’ for pitch","Sings to correct rhythm","Interprets the basic principles of notation","Manipulates musical elements to communicate given ideas"];
+const JR_THIRD = ["Is good at basic communication","Can read letters/words","Can count in the given language"];
+const JR_NEWARI = ["Has basic knowledge of Newari culture and tradition","Can answer basic questions in this language","Can read and write common words"];
+const JR_ECA = ["Willingly takes part in ECA activities","Understands and follows instructions well","Follows ECA codes of conduct","Strives to achieve goals"];
+const JR_ICT_12 = ["Has a basic knowledge of computer","Uses MS paint and word","Knows input and output computer devices","Has a good computer etiquette"];
+
+const NEPALI_GR1 = [
+  "सरल शब्द भएका वाक्य पढ्न सक्छन् ।",
+  "छलफलका माध्यमबाट आफ्नो मनका कुरा स्पष्टसँग उच्चारण गरी व्यक्त गर्न सक्छन् ।",
+  "क–ज्ञ सम्म र अ–अः सम्म राम्रोसँग लेख्न, पढ्न र भन्न सक्छन् ।",
+  "सरल प्रश्न–उत्तर लेख्न सक्छन् ।",
+  "सरल वाक्यमा भनिएका कुरा सुनेर ठिक र बेठिक छुट्याउन सक्छन् ।",
+  "वाक्यहरू बोल्दा सही चिन्ह, उचित मात्रा आदिको प्रयोग गरी नेपाली भाषा शुद्धसँग बोल्ने अभ्यास गर्छन् ।"
+];
+const NEPALI_GR2 = [
+  "नेपाली भाषामा भनिएका सरल प्रकारका निर्देशनहरू सुनेर गर्न सक्छन् ।",
+  "सरल शब्द र वाक्य भएका पाठ्यपुस्तक पढ्न सक्छन् ।",
+  "सरल नेपाली भाषामा लेखिएका सूचना, समाचार, कथा, साहित्य आदि पढेर आशय बुझ्न सक्छन् ।",
+  "मनका कुरा व्यक्त गर्न सक्छन् ।",
+  "सरल प्रश्न उत्तर लेख्न सक्छन् ।",
+  "नेपाली व्याकरण सम्बन्धी साधारण ज्ञान राख्छन् ।"
+];
+const NEPALI_GR3 = [
+  "प्रश्न उत्तर तथा सम्बन्धित विषयमा विचार प्रस्तुत गर्न सक्छन् ।",
+  "विभिन्न प्रकारका निर्देशनहरू सुनेर गर्न र गराउन सक्छन् ।",
+  "सूचना, समाचार, कथा, साहित्य आदि पढेर आशय बुझ्न सक्छन् ।",
+  "सरल नेपाली व्याकरण गर्न सक्छन् ।",
+  "सरल विषय वस्तुका बारेमा छोटो लिखित रचना तयार पार्न सक्छन् ।",
+  "शुद्धसँग नेपालीमा बोल्न सक्छन् ।",
+  "मात्रा चिन्हको सही उच्चारण गर्दै सही हिज्जे मिलाएर पढ्न सक्छन् ।",
+  "आफूले पढेका, सुनेका, देखेका कुराहरू स–विस्तार हस्त लेखन गर्न सक्छन् ।",
+  "वाक्य रचना गर्दा शुद्ध नेपाली व्याकरण प्रयोग गर्न सक्छन् ।",
+  "सूचना तथा प्रविधिको जानकारी राख्छन् ।"
+];
 
 const GRADE1 = {
   type: "descriptive",
-  page2From: "SPANISH/CHINESE",
+  roman: "I",
   subjects: [
-    { name: "ENGLISH/LANGUAGE ARTS", outcomes: ["Can read phonetically by sounding out each letter","Contributes to discussions and interactions","Displays positive attitude towards books and reading","Distinguishes long and short vowel/consonant sounds","Expresses ideas clearly in writing","Expresses ideas clearly when speaking/writing","Has a good phonetic awareness","Is able to print/write letters","Listens with understanding","Penmanship is neat and legible","Reads and understands basic stories","Reads common sight words","Reads with fluency and expression","Retains sight vocabulary","Spells phonetically grade level appropriate words","Uses punctuation marks correctly","Writes in complete sentences"] },
-    { name: "SCIENCE", outcomes: ["Demonstrates curiosity","Discusses features of living and non-living things","Has a basic understanding of planet Earth","Is aware of healthy habits and environment","Observes carefully","Participates in experiments and projects","Shows interest in nature and animals","Understands basic concepts"] },
-    { name: "SOCIAL STUDIES", outcomes: ["Demonstrates interest in learning about people, places and time","Discusses school/society rules","Has a general understanding about their place in the community","Has an understanding of themselves and their surroundings","Participates in group discussions","Takes turns and shares"] },
-    { name: "MATHEMATICS", outcomes: ["Classifies objects by common attributes","Compares and orders whole numbers to 100","Counts and groups objects into ones and tens","Counts, reads and writes whole numbers from 0 to 100","Demonstrates understanding of addition and subtraction","Has a sense of area using measurable attributes","Has an ability for mental math","Has an understanding of basic fractions","Identifies the idea of >more or <less than a given number","Identifies, describes and compares different shapes","Knows the differences between odd and even numbers","Knows time table of 2's 5's 10's and 100's","Tells time to the nearest hour/ half an hour"] },
+    { name: "ENGLISH/LANGUAGE ARTS", outcomes: ["Contributes to discussions and interactions","Expresses ideas clearly when speaking/writing","Listens with understanding","Displays positive attitude towards books and reading","Can read phonetically by sounding out each letter","Retains sight vocabulary","Reads and understands basic stories","Reads with fluency and expression","Is able to print/write letters","Penmanship is neat and legible","Spells phonetically grade level appropriate words","Writes in complete sentences","Expresses ideas clearly in writing","Has a good phonetic awareness","Distinguishes long and short vowel/consonant sounds","Reads common sight words","Uses punctuation marks correctly"] },
+    { name: "SCIENCE", outcomes: ["Shows interest in nature and animals","Demonstrates curiosity","Observes carefully","Participates in experiments and projects","Can recall class experiments and projects","Understands basic concepts","Has a good understanding of plants, animals and birds","Can describe the Solar System","Is aware of health, safety, diseases and environment"] },
+    { name: "SOCIAL STUDIES", outcomes: ["Has an understanding of themselves and their surroundings","Demonstrates interest in learning about people, places and time","Has a general understanding about their place in the community","Participates in group discussions","Compares between societies in the past and now","Has a sense of Nepalese history","Explains and follows socially acceptable behaviours","Has knowledge of various places and landforms of Nepal"] },
+    { name: "MATHEMATICS", outcomes: ["Counts, reads and writes whole numbers from 0 to 1000","Compares and orders whole numbers to 100","Counts and groups objects into ones, tens, hundreds, thousands","Demonstrates understanding of addition and subtraction with borrowing and carrying over","Identifies the idea of >more or <less than a given number","Knows time table of 2's, 5's, 10's and 100's","Tells time to the nearest hour/ half an hour/ quarter of an hour","Identifies, describes and compares different shapes","Classifies objects by common attributes","Understands the concept of graphing","Has an understanding of basic fractions","Can measure in centimeters and meters","Knows the differences between odd and even numbers"] },
     { name: "नेपाली", outcomes: NEPALI_GR1 },
-    { name: "ICT SKILLS/ COMPUTER", outcomes: ["Has a basic knowledge of computer","Has a good computer etiquette","Knows input and output computer devices","Uses MS paint and word"] },
-    { name: "ART & CRAFT", outcomes: ART },
-    { name: "CALLIGRAPHY", single: true, outcomes: ["CALLIGRAPHY"] },
-    { name: "SPANISH/CHINESE", outcomes: SPANISH },
-    { name: "NEWARI", outcomes: NEWARI },
-    { name: "PHYSICAL EDUCATION", outcomes: PE },
-    { name: "MUSIC & SINGING", outcomes: MUSIC },
-    { name: "ECA I", outcomes: ["Willingly takes part in ECA activates","Understands and follows instructions well","Follows ECA codes of conduct","Strives to achieve goals"] },
-    { name: "ECA II", outcomes: ["Willingly takes part in ECA activities","Understands and follows instructions well","Follows ECA codes of conduct","Strives to achieve goals"] },
-    { name: "YOUR CHILD AS A LEARNER", outcomes: LEARNER },
-    { name: "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT", outcomes: SOCIAL_EMOTIONAL }
-  ]
+    { name: "ICT SKILLS/COMPUTER", outcomes: JR_ICT_12 },
+    { name: "MUSIC & SINGING", outcomes: JR_MUSIC },
+    { name: "THIRD LANGUAGE", label: "THIRD LANGUAGE:", outcomes: JR_THIRD },
+    { name: "NEWARI", outcomes: JR_NEWARI },
+    { name: "PHYSICAL EDUCATION", outcomes: JR_PE },
+    { name: "ECA I", label: "ECA I:", outcomes: JR_ECA },
+    { name: "ECA II", label: "ECA II:", outcomes: JR_ECA },
+    { name: "YOUR CHILD AS A LEARNER", outcomes: JR_LEARNER },
+    { name: "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT", outcomes: JR_SOCIAL_EMOTIONAL }
+  ],
+  layout: {
+    p1: [["ENGLISH/LANGUAGE ARTS", "SCIENCE", "SOCIAL STUDIES"], ["MATHEMATICS", "नेपाली", "ICT SKILLS/COMPUTER", "MUSIC & SINGING", "THIRD LANGUAGE", "NEWARI"]],
+    p2: [["PHYSICAL EDUCATION", "ECA I", "ECA II"], ["YOUR CHILD AS A LEARNER", "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT"]]
+  }
 };
 
 const GRADE2 = {
   type: "descriptive",
-  page2From: "MUSIC & SINGING",
+  roman: "II",
   subjects: [
-    { name: "ENGLISH/LANGUAGE ARTS", outcomes: ["Can read phonetically by sounding out each letter","Contributes to discussions and interactions","Displays a positive attitude towards books and reading","Distinguishes long and short vowel/consonant sounds","Expresses ideas clearly in writing","Expresses ideas clearly when speaking/writing","Has phonetic awareness","Is able to print/write letters","Listens with understanding","Penmanship is neat and legible","Reads and understands basic stories","Reads common sight words","Reads with fluency and expression","Retains sight vocabulary","Spells phonetically grade level appropriate words","Use punctuation marks correctly","Writes in complete sentences"] },
-    { name: "SCIENCE", outcomes: ["Can describe the solar system","Can recall class experiments and projects","Demonstrates curiosity","Has a good understanding of plants, animals and birds","Is aware of health, safety, disease & environment","Knows about the human body","Participates in experiments and projects","Shows an interest in nature and animals","Understands basic concepts"] },
-    { name: "SOCIAL STUDIES", outcomes: ["Compares between societies in the past & now","Demonstrates interest in learning about people, places and times","Explains and follows socially acceptable behaviour","Has a basic knowledge of Nepal's history and historical places","Has a general understanding about their place in the community","Has an understanding of themselves and the surroundings","Has knowledge of various places and landforms of Nepal","Participates in group discussions and interactions"] },
-    { name: "MATHEMATICS", outcomes: ["borrowing and carrying over","Can measure in centimeters and meters","Classifies objects by common attributes","Compares and orders whole numbers to 100","Counts and groups objects into ones and tens","Counts, reads and writes whole numbers from 0 to 1000","Demonstrates understanding of addition and subtraction","Has an understanding of basic fractions","Identifies the idea of >more or <less than a given number","Identifies, describes and compares different shapes","Knows the difference between odd and even numbers","Knows time table of 2's, 3's, 5's, 10's and 100's","Tells time to the nearest hour/ half an hour/ quarter of an hour","Understands the concept of graphing"] },
+    { name: "ENGLISH/LANGUAGE ARTS", outcomes: ["Contributes to discussions and interactions","Expresses ideas clearly when speaking/writing","Listens with understanding","Displays a positive attitude towards books and reading","Can read phonetically by sounding out each letter","Retains sight vocabulary","Reads and understands basic stories","Reads with fluency and expression","Is able to print/write letters","Penmanship is neat and legible","Spells phonetically grade level appropriate words","Writes in complete sentences","Expresses ideas clearly in writing","Has phonetic awareness","Distinguishes long and short vowel/consonant sounds","Reads common sight words","Uses punctuation marks correctly"] },
+    { name: "SCIENCE", outcomes: ["Shows an interest in nature and animals","Demonstrates curiosity","Participates in experiments and projects","Can recall class experiments and projects","Understands basic concepts","Knows about the Human Body","Has a good understanding of plants, animals and birds","Can describe the Solar System","Is aware of health, safety, disease and environment"] },
+    { name: "SOCIAL STUDIES", outcomes: ["Has an understanding of themselves and the surroundings","Demonstrates interest in learning about people, places and times","Has a general understanding about their place in the community","Participates in group discussions and interactions","Compares between societies in the past & now","Has a basic knowledge of Nepalese history and historical places","Explains and follows socially acceptable behaviour","Has knowledge of various places and landforms of Nepal"] },
+    { name: "MATHEMATICS", outcomes: ["Counts, reads and writes whole numbers from 0 to 1000","Compares and orders whole numbers to 100","Counts and groups objects into ones, tens, hundreds, thousands","Demonstrates understanding of addition and subtraction with borrowing and carrying over","Identifies the idea of >more or <less than a given number","Knows time table of 2's, 3's, 5's, 10's and 100's","Tells time to the nearest hour/ half an hour/ quarter of an hour","Identifies, describes and compares different shapes","Classifies objects by common attributes","Understands the concept of graphing","Has an understanding of basic fractions","Can measure in centimeters and meters","Knows the difference between odd and even numbers"] },
     { name: "नेपाली", outcomes: NEPALI_GR2 },
-    { name: "ICT SKILLS/ COMPUTER", outcomes: ["Has a basic knowledge of computer","Has a good computer etiquette","Knows input and output computer devices","Uses MS paint and word"] },
-    { name: "SPANISH/CHINESE", outcomes: SPANISH },
-    { name: "NEWARI", outcomes: NEWARI },
-    { name: "MUSIC & SINGING", outcomes: MUSIC },
-    { name: "PHYSICAL EDUCATION", outcomes: PE },
-    { name: "ART & CRAFT", outcomes: ART },
-    { name: "ECA I", outcomes: ["Willingly takes part in ECA activities - I","Understands and follows instructions well - I","Follows ECA codes of conduct - I","Strives to achieve goals - I"] },
-    { name: "ECA II", outcomes: ["Willingly takes part in ECA activities - II","Understands and follows instructions well - II","Follows ECA codes of conduct - II","Strives to achieve goals - II"] },
-    { name: "YOUR CHILD AS A LEARNER", outcomes: LEARNER },
-    { name: "CALLIGRAPHY", single: true, outcomes: ["CALLIGRAPHY"] },
-    { name: "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT", outcomes: SOCIAL_EMOTIONAL }
-  ]
+    { name: "ICT SKILLS/COMPUTER", outcomes: JR_ICT_12 },
+    { name: "MUSIC & SINGING", outcomes: JR_MUSIC },
+    { name: "THIRD LANGUAGE", outcomes: JR_THIRD },
+    { name: "NEWARI", outcomes: JR_NEWARI },
+    { name: "PHYSICAL EDUCATION", outcomes: JR_PE },
+    { name: "ECA I", label: "ECA I:", outcomes: JR_ECA },
+    { name: "ECA II", label: "ECA II:", outcomes: JR_ECA },
+    { name: "YOUR CHILD AS A LEARNER", outcomes: JR_LEARNER },
+    { name: "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT", outcomes: JR_SOCIAL_EMOTIONAL }
+  ],
+  layout: {
+    p1: [["ENGLISH/LANGUAGE ARTS", "SCIENCE", "SOCIAL STUDIES"], ["MATHEMATICS", "नेपाली", "ICT SKILLS/COMPUTER", "MUSIC & SINGING", "THIRD LANGUAGE"]],
+    p2: [["NEWARI", "PHYSICAL EDUCATION", "ECA I", "ECA II"], ["YOUR CHILD AS A LEARNER", "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT"]]
+  }
 };
 
 const GRADE3 = {
   type: "descriptive",
-  page2From: "MUSIC & SINGING",
+  roman: "III",
+  accent: true,
   subjects: [
-    { name: "ENGLISH/LANGUAGE ARTS", outcomes: ["Can read phonetically by sounding out each letter","Contributes to discussions and interactions","Displays positive attitude towards books and reading","Distinguishes long and short vowel/consonant sounds","Expresses ideas clearly in writing","Expresses ideas clearly when speaking/writing","Has a good phonetic awareness","Is able to print/write letters","Is able to understand and answer comprehensive passages","Listens with understanding","Penmanship is neat and legible","Reads and understands basic stories","Reads common sight words","Reads with fluency and expression","Retains sight vocabulary","Spells phonetically grade level appropriate words","Uses punctuation appropriately","Writes in complete sentences"] },
-    { name: "SCIENCE", outcomes: ["Applies knowledge of life cycles to different species, showing the ability to compare and contrast.","Can describe the Solar System and the Universe","Can recall class experiments and projects","Can talk about energy, forms and matter","Demonstrates curiosity","Has a good understanding of the human body","Is aware of health, safety, diseases and environment","Observes carefully","Participates in experiments and projects","Shows interest in nature and animals"] },
-    { name: "SOCIAL STUDIES", outcomes: ["Demonstrates interest in learning about people, places and time","Has a general understanding about their place in the community","Has a good sense of land forms, countries and continents","Has a good sense of the country and its community","Has an understanding of themselves and their surroundings","Has basic awareness on business, economy and employment","Has tolerance and respect for multi-cultures and ethnic groups","Is aware of historical places and events of Nepal","Participates in group discussions","Participates in social work with a feeling of citizenship"] },
-    { name: "MATHEMATICS", outcomes: ["Adds with carrying over/ Subtracts with borrowing","Can measure in inches, centimeters and meters","Compares and groups objects into ones, tens, hundreds, thousands, ten thousands, hundred thousands","Compares and orders whole numbers from 100 to 10,000","Counts, reads and writes whole numbers from 0 to 10,000","Has an understanding of basic fractions","Identifies, describes and compares 2D, 3D shapes","Is able to solve word problems","Knows the multiplication tables","Tells time to the nearest hour/half an hour/quarter of an hour","Understands the basic concept of area, perimeter, etc.","Understands the concept of division","Understands the concept of graphing","Understands the concept of multiplication"] },
+    { name: "ENGLISH/LANGUAGE ARTS", outcomes: ["Contributes to discussions and interactions","Expresses ideas clearly when speaking/writing","Listens with understanding","Displays positive attitude towards books and reading","Can read phonetically by sounding out each letter","Retains sight vocabulary","Reads and understands basic stories","Reads with fluency and expression","Expresses ideas clearly in writing","Is able to understand and answer comprehensive passages","Penmanship is neat and legible","Spells phonetically grade level appropriate words","Writes in complete sentences","Has a good phonetic awareness","Distinguishes long and short vowel/consonant sounds","Reads common sight words","Uses punctuation appropriately","Is able to print/write letters"] },
+    { name: "SCIENCE", outcomes: ["Demonstrates curiosity","Shows interest in nature and animals","Observes carefully","Participates in experiments and projects","Can recall class experiments and projects","Understands basic concepts of Science","Has a good understanding of the Human body","Can talk about energy, forms and matter","Can describe the Solar System and the Universe","Is aware of health, safety, diseases and environment"] },
+    { name: "SOCIAL STUDIES", outcomes: ["Has a general understanding about their place in the community","Demonstrates interest in learning about people, places and time","Has an understanding of themselves and their surroundings","Participates in group discussions","Has basic awareness on business, economy and employment","Has tolerance and respect for multi-cultures and ethnic groups","Is aware of historical places and events of Nepal","Participates in social work with a feeling of citizenship","Has a good sense of the country and its community","Has a good sense of land forms, continents and countries"] },
+    { name: "MATHEMATICS", outcomes: ["Counts, reads and writes whole numbers from 0 to 10,000","Compares and orders whole numbers from 100 to 10,000","Compares and groups objects into ones, tens, hundreds, thousands, ten thousands, Lakhs","Understands the concept of division","Understands the basic concept of area, perimeter, etc.","Knows the multiplication tables","Understands the concept of multiplication","Tells time to the nearest hour/half an hour/quarter of an hour","Identifies, describes and compares 2D, 3D shapes","Understands the concept of graphing","Has an understanding of basic fractions","Can measure in inches, centimeters and meters","Adds with carrying over/ Subtracts with borrowing","Is able to solve word problems"] },
     { name: "नेपाली", outcomes: NEPALI_GR3 },
-    { name: "ICT SKILLS/ COMPUTER", outcomes: ["Describes processing function of computer","Has a good computer etiquette","Has a strong fundamental knowledge of computer","Uses MS paint and word"] },
-    { name: "CALLIGRAPHY", single: true, outcomes: ["CALLIGRAPHY"] },
-    { name: "MUSIC & SINGING", outcomes: MUSIC },
-    { name: "SPANISH/CHINESE", outcomes: SPANISH },
-    { name: "NEWARI", outcomes: NEWARI },
-    { name: "PHYSICAL EDUCATION", outcomes: PE },
-    { name: "ART & CRAFT", outcomes: ART },
-    { name: "ECA I", outcomes: ["Willingly takes part in ECA activities - I","Understands and follows instructions well - I","Follows ECA codes of conduct - I","Strives to achieve goals - I"] },
-    { name: "ECA II", outcomes: ["Willingly takes part in ECA activities - II","Understands and follows instructions well - II","Follows ECA codes of conduct - II","Strives to achieve goals - II"] },
-    { name: "YOUR CHILD AS A LEARNER", outcomes: LEARNER },
-    { name: "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT", outcomes: SOCIAL_EMOTIONAL }
-  ]
+    { name: "ICT SKILLS/COMPUTER", outcomes: ["Has a strong fundamental knowledge of computer","Uses MS paint and word","Describes processing function of computer","Has a good computer etiquette"] },
+    { name: "MUSIC & SINGING", outcomes: JR_MUSIC },
+    { name: "THIRD LANGUAGE", label: "THIRD LANGUAGE:", outcomes: JR_THIRD },
+    { name: "NEWARI", outcomes: JR_NEWARI },
+    { name: "PHYSICAL EDUCATION", outcomes: JR_PE },
+    { name: "ECA I", label: "ECA I:", outcomes: JR_ECA },
+    { name: "ECA II", label: "ECA II:", outcomes: JR_ECA },
+    { name: "YOUR CHILD AS A LEARNER", outcomes: JR_LEARNER },
+    { name: "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT", outcomes: JR_SOCIAL_EMOTIONAL }
+  ],
+  layout: {
+    p1: [["ENGLISH/LANGUAGE ARTS", "SCIENCE", "SOCIAL STUDIES"], ["MATHEMATICS", "नेपाली", "ICT SKILLS/COMPUTER", "MUSIC & SINGING"]],
+    p2: [["THIRD LANGUAGE", "NEWARI", "PHYSICAL EDUCATION", "ECA I"], ["ECA II", "YOUR CHILD AS A LEARNER", "YOUR CHILD'S SOCIAL AND EMOTIONAL DEVELOPMENT"]]
+  }
 };
 
 const SENIOR = {
@@ -122,7 +169,7 @@ const GRADE_SCALE = [
 
 const ACHIEVEMENT_LEVELS = [
   { text: "Outstanding Consistently and successfully achieves or exceeds this outcome", grade: "A+" },
-  { text: "Highly Competent, achieves this outcome independently and consistently", grade: "A" },
+  { text: "Highly Competent Achieves this outcome independently and consistently", grade: "A" },
   { text: "Excellent Usually achieves this outcome independently", grade: "B+" },
   { text: "Proficient Very good evidence of understanding", grade: "B" },
   { text: "Competent Usually achieves this outcome with minimal support", grade: "C+" },
@@ -139,8 +186,8 @@ function buildCurriculum() {
   c[2] = GRADE2;
   c[3] = GRADE3;
   for (let g = 4; g <= 10; g++) c[g] = JSON.parse(JSON.stringify(SENIOR));
-  for (let g = 1; g <= 10; g++) c[g].nonAcademic = NON_ACADEMIC.slice();
+  for (let g = 4; g <= 10; g++) c[g].nonAcademic = NON_ACADEMIC.slice(); // not on the Grade 1–3 sheets
   return c;
 }
 
-module.exports = { buildCurriculum, GRADE_SCALE, ACHIEVEMENT_LEVELS, NON_ACADEMIC };
+module.exports = { JUNIOR_GRADES: [1, 2, 3], buildCurriculum, GRADE_SCALE, ACHIEVEMENT_LEVELS, NON_ACADEMIC };

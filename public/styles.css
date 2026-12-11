@@ -1264,3 +1264,47 @@ td.nowrap { white-space: nowrap; }
 }
 #route-loading.active { width: 90%; transition: width 8s cubic-bezier(0.1,0.7,0.1,1); }
 #route-loading.done { width: 100%; transition: width 0.2s ease; opacity: 0; }
+
+/* ===== Grades 1–3 progress report (matches the school's sample sheets) ===== */
+.sheet.jr { font-family: "Garamond", "EB Garamond", "Georgia", "Times New Roman", serif; color: #111; }
+.sheet.jr .deva, .sheet.jr .deva th { font-family: "Kohinoor Devanagari", "Mangal", "Noto Sans Devanagari", "Nirmala UI", sans-serif; }
+.sheet.jr .jr-head { position: relative; text-align: center; min-height: 22mm; padding-top: 1mm; }
+.sheet.jr .jr-head img { position: absolute; left: 3mm; top: 1mm; width: 19mm; height: auto; }
+.sheet.jr .jr-name { font-size: 24pt; color: #c9952a; line-height: 1.15; }
+.sheet.jr .jr-addr { font-size: 13pt; color: #7a4a12; margin-top: 0.6mm; }
+.sheet.jr .jr-contact { font-size: 9.6pt; color: #7a4a12; margin-top: 1.6mm; padding-bottom: 1.4mm; border-bottom: 1px solid #c9952a; }
+.sheet.jr .jr-link { color: #1f5fbf; }
+.sheet.jr .jr-band { background: #c4561a; color: #fff; text-align: center; font-weight: 700; font-size: 12.5pt; letter-spacing: 0.04em; padding: 0.9mm 0; margin: 3mm 0 1mm; }
+.sheet.jr .jr-info { display: grid; grid-template-columns: 1fr 1fr 1fr; row-gap: 2mm; font-size: 9.6pt; margin: 1.5mm 0 1mm; }
+.sheet.jr .jr-info span { display: inline-block; min-width: 0; }
+.sheet.jr .jr-title { text-align: center; color: #a3241b; font-size: 10.4pt; margin: 2mm 0 2.4mm; }
+.sheet.jr .jr-cols { display: grid; grid-template-columns: 1fr 1fr; column-gap: 7mm; align-items: start; }
+.sheet.jr .jr-block { width: 100%; border-collapse: collapse; font-size: 8.5pt; line-height: 1.13; margin-bottom: 3.4mm; break-inside: avoid; }
+.sheet.jr .jr-block th, .sheet.jr .jr-block td { border: 0.6pt solid #111; padding: 0.35mm 1.3mm; vertical-align: top; text-align: left; }
+.sheet.jr .jr-block th { font-weight: 700; font-size: 8.7pt; }
+.sheet.jr .jr-block .g { width: 16mm; text-align: center; }
+.sheet.jr .jr-block td.g { font-weight: 700; }
+.sheet.jr .jr-block th.g { font-weight: 700; }
+.sheet.jr .jr-block td.deva { font-size: 8.6pt; line-height: 1.32; }
+.sheet.jr .jr-fill { font-weight: 400; }
+.sheet.jr.jr-accent .jr-block th:not(.g) { color: #8b1a12; }
+.sheet.jr .jr-lower { margin-top: 5mm; }
+.sheet.jr .jr-levels td { font-size: 8.5pt; }
+.sheet.jr .jr-levels td b { font-weight: 400; }
+.sheet.jr .jr-note { border: 0.6pt solid #111; padding: 1.6mm 2.2mm; font-size: 9.2pt; line-height: 1.35; min-height: 36mm; }
+.sheet.jr .jr-remarks { border: 0.6pt solid #111; background: #d4d4d4; min-height: 34mm; margin-top: 5mm; padding: 1.6mm 2.2mm; font-size: 9pt; font-family: Arial, Helvetica, sans-serif; }
+.sheet.jr.jr-accent .jr-remarks { background: #fff; }
+.sheet.jr .jr-remarks b { color: #8b1a12; }
+.sheet.jr .jr-remarks div { white-space: pre-wrap; margin-top: 1mm; font-family: "Garamond", Georgia, serif; font-size: 9pt; }
+.sheet.jr .jr-sigs { display: flex; justify-content: space-between; margin-top: 9mm; padding: 0 2mm; font-family: Arial, Helvetica, sans-serif; font-size: 9.6pt; }
+.sheet.jr .jr-sigs > div { text-align: center; min-width: 30mm; }
+.sheet.jr .jr-sigs .nm { min-height: 4mm; font-size: 8pt; font-weight: 700; }
+.sheet.jr .jr-sigs .dots { letter-spacing: 0.02em; line-height: 1; }
+.sheet.jr .jr-foot { border: 0.6pt solid #111; margin-top: 6mm; padding: 2mm 2mm 2.6mm; text-align: center; font-family: Arial, Helvetica, sans-serif; font-size: 9pt; line-height: 1.6; }
+.sheet.jr .jr-foot-name { font-family: "Garamond", Georgia, serif; font-weight: 700; font-size: 13pt; color: #8b1a12; }
+.sheet.jr .jr-foot .jr-link { color: inherit; }
+.sheet.jr .jr-levels th, .sheet.jr .jr-note b { font-weight: 700; }
+@media print { html, body { background: #fff !important; } .sheet.jr { min-height: 0; } }
+.sheet.jr .jr-inner { width: 190.5mm; max-width: none; }
+@media print { body.print-mode, body.print-mode #app, body.print-mode .main, body.print-mode .layout, #print-scale { background: #fff !important; } }
+.sheet.jr.jr-gI .jr-remarks b { color: #111; }

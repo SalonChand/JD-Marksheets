@@ -843,6 +843,8 @@ async function viewMyPrint() {
   $("#app").innerHTML = `
     <div id="print-scale">${sheets}</div>
     ${printBar("location.hash=isGuardian()?'#/gresults':'#/myresults'")}`;
+  fitJuniorSheets();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitJuniorSheets);
   fitPrintScale();
 }
 
@@ -1305,7 +1307,15 @@ async function viewEntry() {
         </tr>`).join("")}
         </tbody></table>
       </div>`).join("");
-    body = `<div class="card">
+    const fillIns = cur.subjects.filter(s => s.label && /:$/.test(s.label));
+    const lbl = data.labels || {};
+    const fillCard = fillIns.length && !restricted ? `<div class="card">
+      <h2>Names on the report card</h2>
+      <p style="color:var(--muted);font-size:13px;margin:0 0 8px">Printed after the headings, e.g. “ECA I: Football”. Leave blank to print it empty.</p>
+      <div class="row">${fillIns.map(s => `<label class="field"><span>${esc(s.label)}</span>
+        <input type="text" class="jr-label-in" data-subject="${esc(s.name)}" value="${esc(lbl[s.name] || "")}" placeholder="${/ECA/.test(s.name) ? "Activity" : "Language"}"></label>`).join("")}</div>
+    </div>` : "";
+    body = `${fillCard}<div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
         <h2 style="margin:0">Learning outcomes</h2>
         <div class="quickfill">
@@ -1371,6 +1381,17 @@ async function viewEntry() {
     </div>`}
     <div style="text-align:right"><button class="btn gold" id="save-report-2">Save${restricted ? " my subjects & attendance" : " report"}</button></div>`);
   mountShell();
+
+  // Suggest ECA I / ECA II from the activities the student is enrolled in.
+  if ($$(".jr-label-in").some(i => /^ECA/.test(i.dataset.subject) && !i.value)) {
+    api("/students/" + student.id + "/eca").then(list => {
+      const names = (list || []).map(a => a.name).filter(Boolean);
+      ["ECA I", "ECA II"].forEach((k, i) => {
+        const el = $$(".jr-label-in").find(x => x.dataset.subject === k);
+        if (el && !el.value && names[i]) el.value = names[i];
+      });
+    }).catch(() => {});
+  }
 
   function setSelect(el, val) {
     el.value = val;
@@ -1484,6 +1505,10 @@ async function viewEntry() {
         const grades = $$("select", block).map(s => s.value);
         out.marks[block.dataset.subject] = { outcomes: grades };
       });
+      if ($$(".jr-label-in").length) {
+        out.labels = { ...(data.labels || {}) };
+        $$(".jr-label-in").forEach(i => { out.labels[i.dataset.subject] = i.value.trim(); });
+      } else if (data.labels) out.labels = data.labels;
     }
     if (cur.nonAcademic && cur.nonAcademic.length) {
       out.nonAcademic = {};
@@ -1618,39 +1643,92 @@ function renderGpaSheets(student, term, cur, data) {
   </div>`;
 }
 
+// Grades 1–3 progress report — laid out like the school's sample marksheets
+// (two Letter pages: subjects in two columns; achievement levels, note,
+// remarks, signatures and the school footer on page 2).
 function renderDescriptiveSheets(student, term, cur, data) {
   const marks = data.marks || {};
+  const labels = data.labels || {};
+  const byName = Object.fromEntries(cur.subjects.map(s => [s.name, s]));
+  const roman = cur.roman || ({ 1: "I", 2: "II", 3: "III" })[student.grade] || String(student.grade);
+  const isDeva = t => /[ऀ-ॿ]/.test(t);
   const block = s => {
+    if (!s) return "";
     const grades = (marks[s.name] || {}).outcomes || [];
-    if (s.single) {
-      return `<div class="oblock"><table><tr><th>${esc(s.name)}</th><td class="g" style="border:1px solid #111">${esc(grades[0] || "")}</td></tr></table></div>`;
-    }
-    return oblock(esc(s.name), s.outcomes.map((o, i) => `<tr><td>${esc(o)}</td><td class="g">${esc(grades[i] || "")}</td></tr>`).join(""));
+    const fill = labels[s.name] ? ` <span class="jr-fill">${esc(labels[s.name])}</span>` : "";
+    const title = `${esc(s.label || s.name)}${fill}`;
+    return `<table class="jr-block${isDeva(s.name) ? " deva" : ""}">
+      <tr><th>${title}</th><th class="g">GRADE</th></tr>
+      ${s.outcomes.map((o, i) => `<tr><td${isDeva(o) ? ' class="deva"' : ""}>${esc(o)}</td><td class="g">${esc(grades[i] || "")}</td></tr>`).join("")}
+    </table>`;
   };
-  const splitIdx = cur.page2From ? cur.subjects.findIndex(s => s.name === cur.page2From) : Math.ceil(cur.subjects.length / 2);
-  const p1 = cur.subjects.slice(0, splitIdx < 0 ? cur.subjects.length : splitIdx);
-  const p2 = splitIdx < 0 ? [] : cur.subjects.slice(splitIdx);
-  const levels = oblock("ACHIEVEMENT LEVELS", SCALE.levels.map(l => `<tr><td>${esc(l.text)}</td><td class="g">${l.grade}</td></tr>`).join(""));
-  const attendance = `<div class="oblock"><table>
-    <tr><td>Number of days present</td><td class="g">${esc(data.attendance?.present ?? "")}</td></tr>
-    <tr><td>Total number of school days</td><td class="g">${esc(data.attendance?.total ?? "")}</td></tr>
-  </table></div>`;
+  // Fall back to an even split if a curriculum has no layout (e.g. edited by hand)
+  const layout = cur.layout || (() => {
+    const n = cur.subjects.map(s => s.name), h = Math.ceil(n.length / 2), q = Math.ceil(h / 2);
+    return { p1: [n.slice(0, q), n.slice(q, h)], p2: [n.slice(h, h + Math.ceil((n.length - h) / 2)), n.slice(h + Math.ceil((n.length - h) / 2))] };
+  })();
+  const placed = new Set([...layout.p1.flat(), ...layout.p2.flat()]);
+  const leftovers = cur.subjects.filter(s => !placed.has(s.name)).map(s => s.name);
+  const col = names => names.map(n => block(byName[n])).join("");
+  const levels = `<table class="jr-block jr-levels"><tr><th colspan="2">ACHIEVEMENT LEVELS</th></tr>
+    ${SCALE.levels.map(l => `<tr><td colspan="2"><b>${esc(l.grade)}</b> ${esc(l.text)}</td></tr>`).join("")}</table>`;
+  const contact = [SETTINGS.school_email, SETTINGS.school_web].filter(Boolean);
   return `
-  <div class="sheet">
-    ${juniorHead()}
-    ${infoTable(student, term, data, "CLASS")}
-    <div class="subj-heading">YOUR CHILD'S LEARNING THIS TERM/SUBJECTS</div>
-    <div class="cols2">${p1.map(block).join("")}</div>
-  </div>
-  <div class="sheet">
-    <div class="cols2">${p2.map(block).join("")}${levels}${attendance}</div>
-    <div class="lbl-box"><div class="side">Remarks</div><div class="remarks-box">${esc(data.remarksAcademic || "")}</div></div>
-    <div class="sigs">
-      <div class="sig"><div class="line">${esc(data.teacher || "")}</div><div class="role">Teachers</div></div>
-      <div class="sig"><div class="line">${esc(data.principal || SETTINGS.principal || "")}</div><div class="role">Principal</div></div>
+  <div class="sheet jr jr-g${roman}${cur.accent ? " jr-accent" : ""}">
+    <div class="jr-inner">
+    <div class="jr-head">
+      <img src="/logo.png" alt="">
+      <div class="jr-name">John Dewey School</div>
+      <div class="jr-addr">${esc(SETTINGS.school_address || "Kapan Marg, Peepalbot, Maharajgunj, Nepal")}</div>
+      <div class="jr-contact">Phone No: ${esc(SETTINGS.school_phone || "")} | PO Box: ${esc(SETTINGS.school_pobox || "")} | Email: <span class="jr-link">${esc(SETTINGS.school_email || "")}</span> | <span class="jr-link">${esc(SETTINGS.school_web || "")}</span></div>
     </div>
-  </div>`;
+    <div class="jr-band">PROGRESS REPORT</div>
+    <div class="jr-info">
+      <div><span>NAME:</span> ${esc(student.name)}</div><div><span>CLASS:</span> ${roman}</div><div><span>SECTION:</span> ${esc(student.section || "")}</div>
+      <div><span>TERM:</span> ${esc(term)}</div><div><span>DATE:</span> ${esc(data.date || "")}</div><div></div>
+    </div>
+    <div class="jr-title">YOUR CHILD'S LEARNING THIS TERM/SUBJECTS</div>
+    <div class="jr-cols"><div>${col(layout.p1[0])}</div><div>${col(layout.p1[1])}</div></div>
+  </div></div>
+  <div class="sheet jr jr-g${roman}${cur.accent ? " jr-accent" : ""}">
+    <div class="jr-inner">
+    <div class="jr-cols"><div>${col(layout.p2[0])}</div><div>${col(layout.p2[1])}${col(leftovers)}</div></div>
+    <div class="jr-cols jr-lower">
+      <div>${levels}</div>
+      <div class="jr-note"><b>Note</b><br>This Report Card shows the student's achievement to date but doesn't encompass everything. The grades and remarks in each criterion are based on subjective continuous assessment made by respective teachers and its exact interpretation may differ subject to standards and context.</div>
+    </div>
+    <div class="jr-remarks"><b>Remarks:</b><div>${esc(data.remarksAcademic || "")}</div></div>
+    <div class="jr-sigs">
+      <div><div class="nm">${esc(data.teacher || "")}</div><div class="dots">……………………..</div><div>Teacher</div></div>
+      <div><div class="nm">${esc(data.principal || SETTINGS.principal || "")}</div><div class="dots">……………..</div><div>Principal</div></div>
+      <div><div class="nm"></div><div class="dots">……………..</div><div>Guardian</div></div>
+    </div>
+    <div class="jr-foot">
+      <div class="jr-foot-name">JOHN DEWEY SCHOOL</div>
+      <div>Kapan Marg, Peepalbot, Maharajgunj, Kathmandu</div>
+      <div>Tel: +977-01-5911792/93/94/95 | Email: <span class="jr-link">${esc(SETTINGS.school_email || "johndewey06@gmail.com")}</span> | <span class="jr-link">www.johndewey.edu.np</span></div>
+    </div>
+  </div></div>`;
 }
+
+// A Grades 1–3 page must always print on exactly one Letter page. If a page
+// is too tall (long remarks, outcomes added in the curriculum editor), shrink
+// just that page until it fits — nothing is ever cut off.
+const JR_PAGE_MM = 258; // 279.4mm Letter minus printed padding (15mm), with a little spare
+function fitJuniorSheets() {
+  const sheets = $$(".sheet.jr .jr-inner");
+  if (!sheets.length) return;
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;height:" + JR_PAGE_MM + "mm";
+  document.body.appendChild(probe);
+  const max = probe.offsetHeight; probe.remove();
+  sheets.forEach(el => {
+    el.style.zoom = "";
+    const h = el.offsetHeight;
+    if (h > max) el.style.zoom = String(Math.floor((max / h) * 1000) / 1000);
+  });
+}
+window.addEventListener("beforeprint", fitJuniorSheets);
 
 async function viewPrint() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
@@ -1679,6 +1757,8 @@ async function viewPrint() {
     <div id="print-scale">${sheets}</div>
     ${printBar("history.back()")}`;
 
+  fitJuniorSheets();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitJuniorSheets);
   fitPrintScale();
 }
 

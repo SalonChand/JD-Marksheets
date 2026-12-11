@@ -70,6 +70,73 @@ async function init() {
   }
   await ensureColumns();
   await ensureIndexes();
+  await upgradeJuniorMarksheets();
+}
+
+// --- Grades 1–3: switch to the school's Dec 2026 sample marksheets ---------
+// Replaces only the Grade 1–3 curriculum (Grades 4–10 and any admin edits to
+// them are untouched) and moves grades already entered onto the new outcome
+// order by matching outcome text, so nothing lands next to the wrong outcome.
+const JUNIOR_VERSION = "jr-2026-12";
+const SUBJECT_RENAMES = { "SPANISH/CHINESE": "THIRD LANGUAGE", "ICT SKILLS/ COMPUTER": "ICT SKILLS/COMPUTER" };
+function normOutcome(t) {
+  return String(t || "").toLowerCase().replace(/\s+-\s+i+$/, "").replace(/&/g, " and ")
+    .replace(/[’'‘`]/g, "").replace(/[^a-z0-9\u0900-\u097f]+/g, " ").trim()
+    .replace(/\b(a|an|the|of)\b/g, "").replace(/\s+/g, " ").trim();
+}
+function outcomeSimilarity(a, b) {
+  const A = new Set(normOutcome(a).split(" ").filter(Boolean)), B = new Set(normOutcome(b).split(" ").filter(Boolean));
+  if (!A.size || !B.size) return 0;
+  let common = 0; for (const w of A) if (B.has(w)) common++;
+  return (2 * common) / (A.size + B.size);
+}
+function remapJuniorMarks(marks, oldCur, newCur) {
+  const out = {};
+  for (const ns of newCur.subjects) {
+    const oldName = Object.keys(SUBJECT_RENAMES).find(k => SUBJECT_RENAMES[k] === ns.name && marks[k]) || ns.name;
+    const os = (oldCur.subjects || []).find(x => x.name === oldName);
+    const oldGrades = ((marks[oldName] || {}).outcomes) || [];
+    const used = new Set();
+    out[ns.name] = { outcomes: ns.outcomes.map(text => {
+      if (!os) return "";
+      let best = -1, score = 0;
+      os.outcomes.forEach((ot, i) => {
+        if (used.has(i) || !oldGrades[i]) return;
+        const sc = normOutcome(ot) === normOutcome(text) ? 1 : outcomeSimilarity(ot, text);
+        if (sc > score) { score = sc; best = i; }
+      });
+      if (best >= 0 && score >= 0.75) { used.add(best); return oldGrades[best]; }
+      return "";
+    }) };
+  }
+  // keep anything that no longer has a place on the sheet, so it isn't lost
+  for (const k of Object.keys(marks)) if (!out[k] && !SUBJECT_RENAMES[k]) out[k] = marks[k];
+  return out;
+}
+async function upgradeJuniorMarksheets() {
+  if ((await getSetting("junior_marksheet_version")) === JUNIOR_VERSION) return;
+  const fresh = buildCurriculum();
+  let moved = 0;
+  for (const g of [1, 2, 3]) {
+    const row = await db.get("SELECT data FROM curriculum WHERE grade=?", [g]);
+    const oldCur = row ? JSON.parse(row.data) : null;
+    if (oldCur && oldCur.subjects) {
+      const reps = await db.all("SELECT r.id, r.data FROM reports r JOIN students s ON s.id=r.student_id WHERE s.grade=?", [g]);
+      for (const r of reps) {
+        let d; try { d = JSON.parse(r.data); } catch { continue; }
+        if (!d || !d.marks) continue;
+        d.marks = remapJuniorMarks(d.marks, oldCur, fresh[g]);
+        await db.run("UPDATE reports SET data=? WHERE id=?", [JSON.stringify(d), r.id]); moved++;
+      }
+    }
+    await db.run("INSERT INTO curriculum(grade,data) VALUES(?,?) ON DUPLICATE KEY UPDATE data=VALUES(data)", [g, JSON.stringify(fresh[g])]);
+    for (const [from, to] of Object.entries(SUBJECT_RENAMES)) {
+      await db.run("UPDATE teacher_subjects SET subject=? WHERE grade=? AND subject=?", [to, g, from]).catch(() => {});
+      await db.run("UPDATE timetable SET subject=? WHERE grade=? AND subject=?", [to, g, from]).catch(() => {});
+    }
+  }
+  await setSetting("junior_marksheet_version", JUNIOR_VERSION);
+  console.log(`[curriculum] Grades 1–3 updated to the ${JUNIOR_VERSION} marksheets (${moved} existing reports carried over)`);
 }
 
 async function ensureColumns() {
