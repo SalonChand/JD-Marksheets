@@ -1115,10 +1115,9 @@ app.put("/api/marks/class/:grade/:term", auth, async (req, res) => {
       .map(x => x.subject));
     if (!allowed.size) return res.status(403).json({ error: "You are not assigned to this class" });
   }
+  const curRow = await db.get("SELECT data FROM curriculum WHERE grade=?", [grade]).catch(() => null);
+  if (curRow && JSON.parse(curRow.data).type !== "gpa") return res.status(400).json({ error: "This grade is graded outcome by outcome — open each student to enter grades." });
   const now = new Date().toISOString();
-  
-  
-  
   let saved = 0;
   try {
     for (const row of rowsIn) {

@@ -1090,6 +1090,23 @@ function bulkMarksGrid(rows, subjects, term, grade, section, extraCol) {
   </div>`;
 }
 
+// Grades 1–3 are graded outcome by outcome (no theory/practical), so the class
+// page lists students with how many outcomes are graded and a button to grade them.
+const isJuniorGrade = g => [1, 2, 3].includes(Number(g));
+function juniorClassList(rows, cur, term, subjectsOnly, extraCol) {
+  const subs = (cur && cur.subjects || []).filter(x => !subjectsOnly || subjectsOnly.includes(x.name));
+  const total = subs.reduce((a, x) => a + x.outcomes.length, 0);
+  return `<div class="bulk-wrap"><table class="list"><thead><tr><th style="width:52px">Roll</th><th>Name</th><th style="width:130px">Outcomes graded</th><th></th></tr></thead><tbody>
+  ${rows.map(st => {
+    const mk = (st.report && st.report.marks) || {};
+    const n = subs.reduce((a, x) => a + (((mk[x.name] || {}).outcomes) || []).slice(0, x.outcomes.length).filter(Boolean).length, 0);
+    return `<tr><td>${st.roll ?? ""}</td><td>${esc(st.name)}</td>
+      <td><span class="pill" style="${n === total && total ? "background:#e3f1e3;color:#245c24" : ""}">${n}/${total}</span></td>
+      <td class="r nowrap"><a class="btn ${n === total ? "ghost" : "gold"} sm" href="#/entry?student=${st.id}&term=${encodeURIComponent(term)}">${n ? "Edit grades" : "Enter grades"}</a>${extraCol ? " " + extraCol(st) : ""}</td></tr>`;
+  }).join("")}
+  </tbody></table></div>`;
+}
+
 function bindBulkMarksSave(term) {
   $$(".save-class-marks").forEach(btn => btn.onclick = async () => {
     const card = btn.closest(".card");
@@ -1130,13 +1147,15 @@ async function viewMarks() {
     }
     const groups = Object.values(byClass);
     let cards = "";
-    const allRows = await Promise.all(groups.map(g => api(`/reports/class/${g.grade}/${encodeURIComponent(term)}${g.section ? `?section=${encodeURIComponent(g.section)}` : ""}`)));
+    const [allRows, allCur] = await Promise.all([
+      Promise.all(groups.map(g => api(`/reports/class/${g.grade}/${encodeURIComponent(term)}${g.section ? `?section=${encodeURIComponent(g.section)}` : ""}`))),
+      Promise.all(groups.map(g => isJuniorGrade(g.grade) ? api("/curriculum/" + g.grade).catch(() => null) : null))]);
     for (const [gi, g] of groups.entries()) {
-      const rows = allRows[gi];
+      const rows = allRows[gi], jr = isJuniorGrade(g.grade) && allCur[gi] && allCur[gi].type !== "gpa";
       cards += `<div class="card">
         <h2>Grade ${g.grade}${g.section ? " – " + esc(g.section) : ""} · ${esc(term)}</h2>
-        <p style="color:var(--muted);font-size:13px">Your subjects: ${g.subjects.map(s => `<span class="pill">${esc(s)}</span>`).join(" ")} — enter grades for the whole class, then save once.</p>
-        ${bulkMarksGrid(rows, g.subjects, term, g.grade, g.section)}</div>`;
+        <p style="color:var(--muted);font-size:13px">Your subjects: ${g.subjects.map(s => `<span class="pill">${esc(s)}</span>`).join(" ")} — ${jr ? "grade each learning outcome per student." : "enter grades for the whole class, then save once."}</p>
+        ${jr ? juniorClassList(rows, allCur[gi], term, g.subjects) : bulkMarksGrid(rows, g.subjects, term, g.grade, g.section)}</div>`;
     }
     $("#app").innerHTML = shell("marks", `
       <div class="page-head"><h1>My Subjects</h1>
@@ -1159,13 +1178,15 @@ async function viewMarks() {
     listHtml = rows.length ? `
       <div class="progress-line"><div class="bar"><span style="width:${rows.length ? Math.round(done / rows.length * 100) : 0}%"></span></div>
         <span class="lbl">${done}/${rows.length} entered</span></div>
+      ${cur && cur.type !== "gpa" ? `<p style="color:var(--muted);font-size:13px">Grade ${esc(grade)} is graded outcome by outcome. Open a student to grade each learning outcome and write remarks.</p>
+      ${juniorClassList(rows, cur, term, null, st => `<a class="btn ghost sm" href="#/print?student=${st.id}&term=${encodeURIComponent(term)}">Print</a>`)}` : `
       <p style="color:var(--muted);font-size:13px">Enter grades for the whole class below, then save once. Open Details for attendance, non-academic grades and remarks.</p>
       ${(() => {
         const subjects = (cur && cur.subjects ? cur.subjects.map(x => x.name) : []);
         return bulkMarksGrid(rows, subjects, term, grade, section, s => `
           <a class="btn ghost sm" href="#/entry?student=${s.id}&term=${encodeURIComponent(term)}">Details</a>
           <a class="btn ghost sm" href="#/print?student=${s.id}&term=${encodeURIComponent(term)}">Print</a>`);
-      })()}
+      })()}`}
       <div class="actions" style="margin-top:14px">
         <a class="btn gold" href="#/print?grade=${grade}&section=${encodeURIComponent(section)}&term=${encodeURIComponent(term)}">Print whole class</a>
         <a class="btn ghost" href="#/print?grade=${grade}&section=${encodeURIComponent(section)}&term=${encodeURIComponent(term)}&only=entered">Print entered only</a>
@@ -1657,7 +1678,7 @@ function renderDescriptiveSheets(student, term, cur, data) {
     const grades = (marks[s.name] || {}).outcomes || [];
     const fill = labels[s.name] ? ` <span class="jr-fill">${esc(labels[s.name])}</span>` : "";
     const title = `${esc(s.label || s.name)}${fill}`;
-    return `<table class="jr-block${isDeva(s.name) ? " deva" : ""}">
+    return `<table class="jr-block${isDeva(s.name) ? " deva" : ""}" data-subject="${esc(s.name)}">
       <tr><th>${title}</th><th class="g">GRADE</th></tr>
       ${s.outcomes.map((o, i) => `<tr><td${isDeva(o) ? ' class="deva"' : ""}>${esc(o)}</td><td class="g">${esc(grades[i] || "")}</td></tr>`).join("")}
     </table>`;
@@ -1688,11 +1709,11 @@ function renderDescriptiveSheets(student, term, cur, data) {
       <div><span>TERM:</span> ${esc(term)}</div><div><span>DATE:</span> ${esc(data.date || "")}</div><div></div>
     </div>
     <div class="jr-title">YOUR CHILD'S LEARNING THIS TERM/SUBJECTS</div>
-    <div class="jr-cols"><div>${col(layout.p1[0])}</div><div>${col(layout.p1[1])}</div></div>
+    <div class="jr-cols jr-flow"><div>${col(layout.p1[0])}</div><div>${col(layout.p1[1])}</div></div>
   </div></div>
   <div class="sheet jr jr-g${roman}${cur.accent ? " jr-accent" : ""}">
     <div class="jr-inner">
-    <div class="jr-cols"><div>${col(layout.p2[0])}</div><div>${col(layout.p2[1])}${col(leftovers)}</div></div>
+    <div class="jr-cols jr-flow"><div>${col(layout.p2[0])}</div><div>${col(layout.p2[1])}${col(leftovers)}</div></div>
     <div class="jr-cols jr-lower">
       <div>${levels}</div>
       <div class="jr-note"><b>Note</b><br>This Report Card shows the student's achievement to date but doesn't encompass everything. The grades and remarks in each criterion are based on subjective continuous assessment made by respective teachers and its exact interpretation may differ subject to standards and context.</div>
@@ -1724,11 +1745,48 @@ function fitJuniorSheets() {
   const max = probe.offsetHeight; probe.remove();
   sheets.forEach(el => {
     el.style.zoom = "";
+    el.querySelectorAll(".jr-flow").forEach(balanceJuniorColumns);
     const h = el.offsetHeight;
     if (h > max) el.style.zoom = String(Math.floor((max / h) * 1000) / 1000);
   });
 }
 window.addEventListener("beforeprint", fitJuniorSheets);
+
+// Even out the two subject columns so neither leaves a big empty space, the
+// way the school's sheet carries Mathematics over from one column to the next.
+// Rows move one at a time across the column break; reading order never changes.
+function balanceJuniorColumns(flow) {
+  const [L, R] = flow.children;
+  if (!L || !R) return;
+  const dataRows = t => [...t.rows].filter(r => r.querySelector("td"));
+  const headRow = t => [...t.rows].find(r => r.querySelector("th"));
+  const newTable = like => { const t = document.createElement("table"); t.className = like.className; t.dataset.subject = like.dataset.subject; t.appendChild(document.createElement("tbody")); return t; };
+  for (let guard = 0; guard < 80; guard++) {
+    const diff = R.offsetHeight - L.offsetHeight;
+    if (diff > 0) {                       // right is taller: move its first row to the end of the left
+      const rt = R.querySelector("table"); if (!rt) return;
+      const row = dataRows(rt)[0]; if (!row) return;
+      const h = row.offsetHeight + (headRow(rt) ? headRow(rt).offsetHeight : 0);
+      if (diff < h * 2) return;            // moving it would not make the columns more even
+      let lt = L.lastElementChild;
+      if (!lt || lt.dataset.subject !== rt.dataset.subject) {
+        lt = newTable(rt); L.appendChild(lt);
+        const hr = headRow(rt); if (hr) lt.tBodies[0].appendChild(hr);
+      }
+      lt.tBodies[0].appendChild(row);
+      if (!dataRows(rt).length) rt.remove();
+    } else if (diff < 0) {                // left is taller: move its last row to the top of the right
+      const lt = L.lastElementChild; if (!lt) return;
+      const rows = dataRows(lt);
+      if (rows.length < 2) return;         // never leave a heading on its own
+      const row = rows[rows.length - 1];
+      if (-diff < row.offsetHeight * 2) return;
+      let rt = R.firstElementChild;
+      if (!rt || rt.dataset.subject !== lt.dataset.subject || headRow(rt)) { rt = newTable(lt); R.insertBefore(rt, R.firstChild); }
+      rt.tBodies[0].insertBefore(row, rt.tBodies[0].firstChild);
+    } else return;
+  }
+}
 
 async function viewPrint() {
   const params = new URLSearchParams(location.hash.split("?")[1] || "");
